@@ -29,7 +29,8 @@ namespace rt = realterrain;
 
 namespace {
 // What the shipped files make (update with the files: a new crop, a changed terrain.txt or a change to the importer that moves the land).
-constexpr uint64_t kMoabFiles = 0xdec0fd0ce76b5039ull;  // the DEM's bytes, terrain.txt, moab.txt, osm.txt, the lidar patches, cover.tif, the vegetation palette and the species files it grows (Spec::hash)
+// (2026-11-20: the species files changed: juniper, tamarisk, sagebrush, coyote willow and others, and the fallen log is new. The land hash is as it was.)
+constexpr uint64_t kMoabFiles = 0x2e54de696345e2eeull;  // the DEM's bytes, terrain.txt, moab.txt, osm.txt, the lidar patches, cover.tif, the vegetation palette and the species files it grows (Spec::hash)
 constexpr uint64_t kMoabPlan = 0x675c14bcf4759c2eull;  // places, trails, obstacles and courses (planFingerprint)
 constexpr uint64_t kMoabLand = 0x5c0fe76c65507711ull;  // World::landHash, code-made rocks (Linux x86-64); its trees and bushes are the palette's
 // A built Moab is about 2.3 GB (the 16.5 km grid): one at a time, whatever --jobs is (docs/real-terrain.md, memory).
