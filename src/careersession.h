@@ -6,6 +6,7 @@
 #pragma once
 #include <map>
 #include <string>
+#include <vector>
 
 #include "career.h"
 #include "careerworld.h"
@@ -75,6 +76,17 @@ int ownedOf(const CareerSession& s, const Sim& sim, int vehicle);
 // beside it as it was saved (from wherever it stood in this world). False (and why) away from a station, for a vehicle
 // you don't own or that is in another world, or the one you're in.
 bool swapTo(CareerSession& s, Sim& sim, int k, std::string& why);
+
+// Opening one on foot: within this of a crate (kCacheReach) or a wreck (kWreckReach). A guest's claim (it opened one: "cache" or
+// "wreck" chatter) the host only takes when that guest is that near it, give or take kClaimMargin for the line's lag.
+constexpr double kCacheReach = 6.0, kWreckReach = 8.0, kClaimMargin = 4.0;
+inline double cacheReach(const CacheSpot& c) { return c.wreck ? kWreckReach : kCacheReach; }
+// Whether player `peer` is within cacheReach + kClaimMargin of c (flat distance): on foot (onFoot: where the host last heard them
+// walking) or in or beside one of their vehicles (sim's remote cars that are theirs).
+bool claimNear(const Sim& sim, int peer, const std::vector<V3>& onFoot, const CacheSpot& c);
+// Host: a guest's claim to have opened c. Near enough (claimNear): opened here as openCache does (the host's payout; the game then
+// tells everyone, and each guest takes its own), accepted true. Too far: nothing opened and nothing paid, accepted false.
+std::string hostClaim(CareerSession& s, const Sim& sim, int peer, const std::vector<V3>& onFoot, const CacheSpot& c, bool& accepted);
 
 // Supply caches: in a world, each world has its own opened ones (world.opened); career without a world, the profile's.
 bool cacheOpened(const CareerSession& s, const CacheSpot& c);

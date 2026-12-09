@@ -352,6 +352,25 @@ std::string openCache(CareerSession& s, const Sim& sim, const CacheSpot& c) {
     return said;
 }
 
+bool claimNear(const Sim& sim, int peer, const std::vector<V3>& onFoot, const CacheSpot& c) {
+    const double r = cacheReach(c) + kClaimMargin;
+    auto near = [&](const V3& p) { return std::hypot(p.x - c.at.x, p.z - c.at.z) < r; };
+    for (const V3& p : onFoot)
+        if (near(p)) return true;
+    for (const Car& car : sim.cars)
+        if (car.remote && car.netId && NetSession::ownerOf(car.netId) == peer && !car.isProp()) {
+            if (near(car.frame().com)) return true;
+            for (const Node& n : car.nodes)  // (beside it: any part of a long truck)
+                if (near(n.p)) return true;
+        }
+    return false;
+}
+
+std::string hostClaim(CareerSession& s, const Sim& sim, int peer, const std::vector<V3>& onFoot, const CacheSpot& c, bool& accepted) {
+    accepted = claimNear(sim, peer, onFoot, c);
+    return accepted ? openCache(s, sim, c) : std::string();
+}
+
 namespace {
 // The player's car when it's one of the session's (careerSlot != -1), else null.
 const Car* sessionCar(const CareerSession& s, const Sim& sim) {

@@ -146,35 +146,67 @@ SCENARIO(careerMpGuest, "net/career-guest",
     ctx.check("the host's Bronco still there", remotes >= 1);
     ctx.check("the netInfo of a guest is off (a guest doesn't pass a career on)", !careersession::netInfo(gs).on);
 
-    // Caches: the one the host opened shows opened; a new one opens for the guest and pays the guest; the host hears it.
-    CacheSpot opened, crate;
+    // Caches: the one the host opened shows opened. A guest's claim to have opened one goes to the host, which takes it only when
+    // the guest is near it (claimNear: its truck, or on foot); too far, nobody is paid and it stays closed.
+    CacheSpot opened, crate, far;
     opened.id = "ALREADY OPEN", opened.map = MAP_PROVING_GROUND, opened.cash = 999;
-    crate.id = "TEST CRATE", crate.map = MAP_PROVING_GROUND, crate.cash = 300;
     ctx.check("the host's opened cache is opened for the guest", careersession::cacheOpened(gs, opened));
     ctx.check("and can't be opened again", careersession::openCache(gs, gsim, opened).empty() && gs.profile.cash == 1234);
-    ctx.check("a closed one shows closed", !careersession::cacheOpened(gs, crate));
-    {
-        ScopedCareerDir g(guestDir);
-        ctx.check("the guest opens it: $300 to the guest", !careersession::openCache(gs, gsim, crate).empty() && gs.profile.cash == 1534);
-    }
-    client.sendGame("cache " + std::to_string(MAP_PROVING_GROUND) + " " + crate.id);
-    bool heard = false;
-    for (int k = 0; k < 200 && !heard; k++) {
-        client.send(gsim, t);
-        host.receive(hsim, t);
-        for (const NetSession::GameMsg& m : host.gameIn)
-            if (m.player == client.self && m.text == "cache " + std::to_string(MAP_PROVING_GROUND) + " TEST CRATE") heard = true;
-        host.gameIn.clear();
-        usleep(2000);
-        t += 0.002;
-    }
-    ctx.check("the host hears the guest opened it", heard);
+    // The host sees the guest's Tacoma where it is.
+    auto frames = [&](int n) {
+        for (int k = 0; k < n; k++) {
+            host.send(hsim, t);
+            host.receive(hsim, t);
+            client.receive(gsim, t);
+            client.send(gsim, t);
+            usleep(2000);
+            t += 0.002;
+        }
+    };
+    frames(150);
+    const Car* seen = nullptr;
+    for (const Car& c : hsim.cars)
+        if (c.remote && c.netId && NetSession::ownerOf(c.netId) == client.self) seen = &c;
+    ctx.check("the host has the guest's truck", seen != nullptr);
+    const V3 truck = gsim.cars[gsim.player].frame().com;
+    if (seen) ctx.check("where it is (1 m)", std::hypot(seen->frame().com.x - truck.x, seen->frame().com.z - truck.z) < 1.0);
+    crate.id = "TEST CRATE", crate.map = MAP_PROVING_GROUND, crate.cash = 300, crate.at = V3(truck.x + 3, 0, truck.z);
+    far.id = "FAR CRATE", far.map = MAP_PROVING_GROUND, far.cash = 500, far.at = V3(truck.x + 200, 0, truck.z);
+    ctx.check("a closed one shows closed", !careersession::cacheOpened(gs, crate) && !careersession::cacheOpened(gs, far));
+
+    // The far claim: refused, nothing for anyone, still closed.
+    bool acc = true;
     {
         ScopedCareerDir h(hostDir);
-        careersession::openCache(hs, hsim, crate);  // (what the game does with it: it counts for the host too)
+        ctx.check("a claim 200 m off is refused, paying nothing", careersession::hostClaim(hs, hsim, client.self, {}, far, acc).empty() && !acc);
+    }
+    ctx.check("the far crate stays closed for the host", !careersession::cacheOpened(hs, far) && hs.profile.cash == 7777);
+    ctx.check("and the guest (it only asked)", !careersession::cacheOpened(gs, far) && gs.profile.cash == 1234);
+    ctx.check("just past reach + margin is refused too",
+              !careersession::claimNear(hsim, client.self, {V3(far.at.x + careersession::kCacheReach + careersession::kClaimMargin + 0.5, 0, far.at.z)}, far));
+    ctx.check("someone else's truck by it doesn't count", !careersession::claimNear(hsim, client.self + 1, {}, crate));
+    ctx.check("on foot by it counts (no truck needed)", careersession::claimNear(hsim, client.self, {V3(far.at.x + careersession::kCacheReach, 0, far.at.z)}, far));
+
+    // The near claim: taken. The host opens it and is paid; it tells everyone, and the guest takes its own.
+    {
+        ScopedCareerDir h(hostDir);
+        ctx.check("a claim by the guest's truck is taken", !careersession::hostClaim(hs, hsim, client.self, {}, crate, acc).empty() && acc);
     }
     ctx.check("it counts for the host, into the host's own cash", hs.profile.cash == 7777 + 300 && careersession::cacheOpened(hs, crate));
-    ctx.check("the guest's cash isn't changed by the host's", gs.profile.cash == 1534);
+    host.sendGame("cache " + std::to_string(MAP_PROVING_GROUND) + " " + crate.id);  // (as the game says it: from the host)
+    bool heard = false;
+    for (int k = 0; k < 200 && !heard; k++) {
+        frames(1);
+        for (const NetSession::GameMsg& m : client.gameIn)
+            if (m.player == 0 && m.text == "cache " + std::to_string(MAP_PROVING_GROUND) + " TEST CRATE") heard = true;
+        client.gameIn.clear();
+    }
+    ctx.check("the guest hears it from the host", heard);
+    {
+        ScopedCareerDir g(guestDir);
+        ctx.check("and takes its own: $300 to the guest", !careersession::openCache(gs, gsim, crate).empty() && gs.profile.cash == 1534);
+    }
+    ctx.check("the host's cash isn't changed by the guest's", hs.profile.cash == 8077);
 
     // Nothing leaks on disk: each folder has its own profile; the guest writes no world.
     {

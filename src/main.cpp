@@ -2957,6 +2957,30 @@ int main(int argc, char** argv) {
         }
         return false;
     };
+    // A host in its career world, told by guest `peer` it opened `id` (a crate's or a wreck's): taken only when that guest is near it
+    // (careersession::claimNear: on foot as last heard, or by one of their vehicles). Accepted: opened here and said to everyone as the
+    // host's own ("cache" / "wreck" from the host: each guest takes its own). Too far: nothing for anyone, and that guest is told.
+    // False: not the host's call (no career of the host's, or not a crate or wreck on this map), so the plain way goes on.
+    auto hostClaim = [&](int peer, const std::string& id) {
+        if (net.role != NetSession::HOST || !careerRun.active || careerRun.guest || peer <= 0 || peer >= net::kMaxPeers) return false;
+        const CacheSpot* spot = nullptr;
+        for (const std::vector<CacheSpot>* list : {&caches, &wreckList})
+            for (const CacheSpot& c : *list)
+                if (c.id == id) spot = &c;
+        if (!spot) return true;  // (none here by that id: nothing to open, nothing paid)
+        std::vector<V3> onFoot;
+        for (const RemoteWalker& rw : coop.walkers)
+            if (rw.who == net.players[peer].name) onFoot.push_back(rw.p);
+        if (!careersession::claimNear(sim, peer, onFoot, *spot)) {
+            std::printf("career: %s's claim on %s refused: too far\n", net.players[peer].name.c_str(), spot->shown().c_str());
+            net.sendGame("careerno " + std::to_string(peer) + " " + spot->shown());
+            return true;
+        }
+        const CacheSpot c = *spot;  // (openCache may lay the crates out again)
+        if (openCache(c.id, net.players[peer].name))
+            net.sendGame(c.wreck ? wrecks::message(sim.world.map, c.id) : "cache " + std::to_string(sim.world.map) + " " + c.id);
+        return true;
+    };
     // The spots that count as finding something on this map: its table of places (places.h) and the autopilot's named spots, except the
     // ones the table already has (within 40 m of one).
     auto discoverySpots = [&]() {
@@ -5822,8 +5846,15 @@ int main(int argc, char** argv) {
                     }
                     continue;
                 }
+                if (m.text.rfind("careerno ", 0) == 0) {  // the host didn't count one you opened: you weren't near it as it sees you
+                    const size_t sp = m.text.find(' ', 9);
+                    if (m.player == 0 && sp != std::string::npos && std::atoi(m.text.c_str() + 9) == net.self) hud.toast("THE HOST DIDN'T COUNT " + m.text.substr(sp + 1) + ": YOU'RE TOO FAR FROM IT");
+                    continue;
+                }
                 if (m.text.rfind("cache ", 0) == 0) {  // a buddy opened a supply cache: it counts for you too
                     const size_t sp = m.text.find(' ', 6);
+                    if (careerRun.guest && m.player != 0) continue;  // (a guest in a career world takes them from the host only: it checked the claim)
+                    if (sp != std::string::npos && std::atoi(m.text.c_str() + 6) == sim.world.map && hostClaim(m.player, m.text.substr(sp + 1))) continue;
                     if (career.on && sp != std::string::npos && std::atoi(m.text.c_str() + 6) == sim.world.map) {
                         const std::string who = m.player >= 0 && m.player < net::kMaxPeers ? net.players[m.player].name : std::string("A BUDDY");
                         openCache(m.text.substr(sp + 1), who);
@@ -5834,6 +5865,8 @@ int main(int argc, char** argv) {
                     int wreckAt = 0;
                     std::string wreckId;
                     if (wrecks::takeMessage(m.text, wreckAt, wreckId)) {  // a buddy searched a wreck: it's searched for you too
+                        if (careerRun.guest && m.player != 0) continue;  // (from the host only, as caches)
+                        if (wreckAt == sim.world.map && hostClaim(m.player, wreckId)) continue;
                         if (wreckAt == sim.world.map) {
                             const std::string who = m.player >= 0 && m.player < net::kMaxPeers ? net.players[m.player].name : std::string("A BUDDY");
                             if (!openCache(wreckId, who)) {  // (one outside this window: kept for when you're there)
@@ -5934,13 +5967,13 @@ int main(int argc, char** argv) {
                     const bool holdE = (!menu.open && !inv.open && settings.keys.held(KA_INTERACT, ks, ks[SC_LSHIFT] || ks[SC_RSHIFT])) || (padCtx == pad::Mode::Drive && padLogic.in.interact) || scriptE;
                     interact.spots.clear();  // (a wreck in reach, a career's supply caches: E goes through it)
                     for (const CacheSpot& c : wreckList)
-                        if (len(c.at - walker.p) < 8 && !wrecks::isSearched(careerRun, searchedWrecks, c)) {
+                        if (len(c.at - walker.p) < careersession::kWreckReach && !wrecks::isSearched(careerRun, searchedWrecks, c)) {
                             interact.spots.push_back({c.id, c.at, "SEARCH THE WRECK"});
                             interact.spots.back().wreck = true;
                         }
                     if (career.on) {
                         for (const CacheSpot& c : caches)
-                            if (!careersession::cacheOpened(careerRun, c) && len(c.at - walker.p) < 6) interact.spots.push_back({c.id, c.at, "OPEN THE SUPPLY CACHE"});
+                            if (!careersession::cacheOpened(careerRun, c) && len(c.at - walker.p) < careersession::kCacheReach) interact.spots.push_back({c.id, c.at, "OPEN THE SUPPLY CACHE"});
                         // A station's rack: tools and repair parts for sale.
                         for (int s = 0; s < (int)sim.world.stations.size(); s++) {
                             if (len(sim.world.stations[s].p - walker.p) > 14) continue;
@@ -6045,7 +6078,11 @@ int main(int argc, char** argv) {
                     }
                     if (!interact.openedSpot.empty()) {
                         const bool wreck = std::any_of(wreckList.begin(), wreckList.end(), [&](const CacheSpot& c) { return c.id == interact.openedSpot; });
-                        if (openCache(interact.openedSpot, "") && net.active()) net.sendGame(wreck ? wrecks::message(sim.world.map, interact.openedSpot) : "cache " + std::to_string(sim.world.map) + " " + interact.openedSpot);
+                        const std::string said = wreck ? wrecks::message(sim.world.map, interact.openedSpot) : "cache " + std::to_string(sim.world.map) + " " + interact.openedSpot;
+                        if (careerRun.guest && net.role == NetSession::CLIENT) {  // (a guest in a career world: the host checks you're there, then everyone opens it)
+                            net.sendGame(said);
+                            hud.toast("OPENING: THE HOST COUNTS IT");
+                        } else if (openCache(interact.openedSpot, "") && net.active()) net.sendGame(said);
                         interact.openedSpot.clear();
                     }
                     // (The pad's put-down and inventory are their actions' presses now: the key switch, PUT DOWN and TRUCK INVENTORY.)
@@ -6148,7 +6185,7 @@ int main(int argc, char** argv) {
                 });
                 // Someone new in the session: the wrecks searched here so far.
                 const int peers = net.active() ? net.playerCount() : 0;
-                if (peers > wreckPeers && net.active())
+                if (peers > wreckPeers && net.active() && !careerRun.guest)  // (a guest's would be claims: the host says its own)
                     for (const CacheSpot& c : wreckList)
                         if (wrecks::isSearched(careerRun, searchedWrecks, c)) net.sendGame(wrecks::message(sim.world.map, c.id));
                 wreckPeers = peers;
