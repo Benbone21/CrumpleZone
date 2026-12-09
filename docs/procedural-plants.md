@@ -126,8 +126,11 @@ every window that holds it (`procplants/procedural-world`).
 | `montane_forest` | ponderosa, fir, spruce, aspen, snags, leaning snags | manzanita, bunchgrass, ferns, stumps, fallen logs, sagebrush |
 | `subalpine` | krummholz, spruce, fir, snags | alpine mats, bunchgrass, dry grass |
 
-The layout of the maps is as it was: only what grows changed. So a biome has trees only where the map already planted some
-(the Frontier's desert has a few dead snags, the procedural dunes almost no trees: their desert shows in the shrubs and cacti).
+After a hand-made map is built, its plants are fitted to the areas (`forest::fitToBiomes`): a palette's `stand_trees F` keeps
+that share of the trees the builder planted on ground marked for it (with their Poles; `dry_prairie` keeps 0.2) and `stand_shrubs N`
+tops each 16 m cell marked for it up to N shrubs a hectare on open natural ground (`dry_prairie` 70, `hot_desert` 60). The big map's
+regions are fitted once, with the big map. The procedural world and real maps plant from their own climate and cover and are not
+fitted.
 
 ## Adding a species
 
