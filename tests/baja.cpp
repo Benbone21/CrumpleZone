@@ -47,8 +47,22 @@ SCENARIO(bajaJump, "baja/kicker-jump", "Baja Bug takes the kicker at 72, 75 and 
         double peak = 0, airStart = -1, air = 0, landX = 0, landPitch = 0, landT = -1, worstUp = 1, after = 0;
         const double base = c.frame().com.y;
         bool flying = false;
-        ctx.runUntil(6.0, [&] { return landT > 0 && ctx.t > landT + 0.6; }, [&] {
-            c.throttle = c.frame().com.x < 53 ? clampd((vJump - speedKmh(c)) * 0.2, 0, 1) : 0.1;
+        // (Stopped 0.6 s after touchdown, or sooner if a front tire meets the landing ramp's
+        // sloped back, which starts short of 88 m: climbing that is no part of this landing.)
+        auto atLandingRamp = [&] {
+            for (const Wheel& w : c.wheels)
+                if (w.front && w.load > 0 && w.contact.x > 80 && w.contact.y > 0.1) return true;
+            return false;
+        };
+        ctx.runUntil(6.0, [&] { return landT > 0 && (ctx.t > landT + 0.6 || atLandingRamp()); }, [&] {
+            // Up the face on the gas, off it once the driven wheels are past the lip. (It lifted
+            // when the body's centre passed the lip, with the rear tires still 1.1 m down the face:
+            // lifting on the lip, which noses any rear-drive car over. That was 5 deg of the
+            // landing at 72 km/h and 8 at 75.)
+            double driveX = 1e9;
+            for (const Wheel& w : c.wheels)
+                if (w.driven) driveX = std::min(driveX, (c.nodes[w.inner].p.x + c.nodes[w.outer].p.x) * 0.5);
+            c.throttle = driveX < 53 ? clampd((vJump - speedKmh(c)) * 0.2, 0, 1) : 0.1;
             c.steer = clampd(-0.05 * (c.frame().com.z + 30), -0.1, 0.1);
             peak = std::max(peak, c.frame().com.y - base);
             bool off = true;
@@ -77,7 +91,7 @@ SCENARIO(bajaJump, "baja/kicker-jump", "Baja Bug takes the kicker at 72, 75 and 
         ctx.metric("shafts, CVs, links, springs or tie rods broken" + at, h.shafts + h.arms, "", 0, 0);
         ctx.metric("tires blown or wheels torn off" + at, h.popped + h.detached, "", 0, 0);
         ctx.metric("engine health" + at, c.engineHealth, "", 0.95, 1.0);
-        ctx.metric("still rolling 0.6 s after touchdown" + at, after, "km/h", 30, 90);
+        ctx.metric("still rolling 0.6 s after touchdown (or at the landing ramp)" + at, after, "km/h", 30, 90);
     }
 }
 
