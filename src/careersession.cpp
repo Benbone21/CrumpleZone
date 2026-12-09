@@ -86,8 +86,10 @@ bool profileReadable(std::string* why) {
     return false;
 }
 
-bool begin(CareerSession& s, Sim& sim, const WorldSave& w, const std::string& playerName, int startVehicle, std::string* why) {
-    // The profile: read from disk (a scripted run keeps what it has). A damaged one isn't started over: refused.
+namespace {
+// The profile: read from disk (a scripted run keeps what it has). A damaged one isn't started over: refused. Then the session
+// is on in world w.
+bool takeProfile(CareerSession& s, const WorldSave& w, const std::string& playerName, std::string* why) {
     if (s.write) {
         Career loaded;
         if (loaded.loadProfile()) s.profile = loaded;
@@ -101,10 +103,14 @@ bool begin(CareerSession& s, Sim& sim, const WorldSave& w, const std::string& pl
     s.player = playerName;
     s.sinceSave = 0;
     s.placed.clear();
+    s.home.clear();
+    s.guest = false;
     s.profile.on = true;
     s.active = true;
-
-    // Out with what the map put out (the lineup): a career world has the vehicles you have.
+    return true;
+}
+// Out with this machine's own vehicles (the map's lineup; a guest's sandbox truck): a career world has the vehicles you have.
+void clearOwn(Sim& sim) {
     for (int i = (int)sim.cars.size() - 1; i >= 0; i--)
         if (!sim.cars[i].isProp() && !sim.cars[i].remote) {
             sim.carRemoved(i);
@@ -112,6 +118,12 @@ bool begin(CareerSession& s, Sim& sim, const WorldSave& w, const std::string& pl
             if (sim.player > i) sim.player--;
         }
     sim.playerAway = false;
+}
+}  // namespace
+
+bool begin(CareerSession& s, Sim& sim, const WorldSave& w, const std::string& playerName, int startVehicle, std::string* why) {
+    if (!takeProfile(s, w, playerName, why)) return false;
+    clearOwn(sim);
 
     if (startVehicle >= 0) {
         OwnedVehicle ov;
@@ -156,6 +168,57 @@ bool begin(CareerSession& s, Sim& sim, const WorldSave& w, const std::string& pl
     return true;
 }
 
+bool beginGuest(CareerSession& s, Sim& sim, const NetSession::CareerWorld& host, const std::string& hostName, const std::string& playerName, int prefer,
+                std::string* why) {
+    WorldSave w;
+    w.name = host.name.empty() ? hostName + "'S WORLD" : host.name;
+    w.slug = "guest@" + host.slug;  // (never a folder: a guest writes no world)
+    w.map = sim.world.map;
+    w.diff = host.diff < DIFF_COUNT ? (Difficulty)host.diff : DIFF_MEDIUM;
+    w.mode = host.mode == MODE_CREW ? MODE_CREW : MODE_PERSONAL;
+    w.opened.insert(host.opened.begin(), host.opened.end());
+    // Where you come in: where the player's car stands now (adopt's spot), facing its way; else the spawn.
+    V3 at(sim.world.spawn.x, 0, sim.world.spawn.z);
+    double yaw = sim.world.spawnYaw;
+    if (sim.player >= 0 && sim.player < (int)sim.cars.size() && !sim.cars[sim.player].remote) {
+        const Frame f = sim.cars[sim.player].frame();
+        at = V3(f.com.x, 0, f.com.z);
+        yaw = std::atan2(-f.fwd.z, f.fwd.x);
+    }
+    at.y = sim.world.map == MAP_PROVING_GROUND ? 0.02 : sim.world.clearY(at.x, at.z) + 0.05;
+    if (!takeProfile(s, w, playerName, why)) return false;
+    s.guest = true;
+    clearOwn(sim);
+    int k = prefer >= 0 && prefer < (int)s.profile.vehicles.size() ? prefer : -1;
+    if (k < 0)
+        for (int i = 0; i < (int)s.profile.vehicles.size(); i++)
+            if (k < 0 || s.profile.vehicles[i].drove >= s.profile.vehicles[k].drove) k = i;
+    if (k < 0) {  // (you own nothing: a starter, in no world of yours yet)
+        OwnedVehicle ov;
+        ov.vehicle = firstStarter();
+        s.profile.vehicles.push_back(ov);
+        k = (int)s.profile.vehicles.size() - 1;
+    }
+    const OwnedVehicle& ov = s.profile.vehicles[k];
+    s.home[k] = ov.condition;
+    int fresh = 0;
+    const int ci = place(s, sim, k, ov.condition, ov.vehicle, ov.mods, ov.paint, fresh, &at, yaw);
+    sim.player = ci;
+    sim.cars[ci].handbrake = 0;
+    sim.cars[ci].wake();
+    return true;
+}
+
+NetSession::CareerWorld netInfo(const CareerSession& s) {
+    NetSession::CareerWorld cw;
+    if (!s.active || s.guest) return cw;
+    cw.on = true;
+    cw.diff = (uint8_t)s.world.diff, cw.mode = (uint8_t)s.world.mode;
+    cw.slug = s.world.slug, cw.name = s.world.name;
+    cw.opened.assign(s.world.opened.begin(), s.world.opened.end());
+    return cw;
+}
+
 void capture(CareerSession& s, const Sim& sim) {
     if (!s.active) return;
     if (s.world.map == MAP_PROCEDURAL && sim.world.map == MAP_PROCEDURAL) {  // (the window the cars below stand in: continuing builds this one)
@@ -169,8 +232,22 @@ void capture(CareerSession& s, const Sim& sim) {
         if (c.remote || c.careerSlot == -1) continue;
         const auto put = s.placed.find(c.careerSlot);
         if (put == s.placed.end() || !c.spec || c.spec->model != put->second) continue;
-        const std::string text = carsave::capture(sim, c);
+        std::string text = carsave::capture(sim, c);
         if (text.empty()) continue;
+        if (s.guest) {  // (a visit: its shape comes home, not its place; it stays in its own world, where it was left)
+            if (c.careerSlot < 0 || c.careerSlot >= (int)s.profile.vehicles.size()) continue;
+            OwnedVehicle& ov = s.profile.vehicles[c.careerSlot];
+            const auto h = s.home.find(c.careerSlot);
+            V3 com;
+            Quat rot;
+            if (h != s.home.end() && carsave::poseOf(h->second, com, rot)) text = carsave::posed(text, com, rot);
+            else ov.world.clear();  // (it stood nowhere before: in no world now, so the next world you're in brings it to its spawn)
+            ov.condition = text;
+            ov.vehicle = carsave::vehicleOf(text);
+            ov.mods = carsave::modsOf(text);
+            ov.paint = c.paint;
+            continue;
+        }
         if (c.careerSlot >= 0 && c.careerSlot < (int)s.profile.vehicles.size()) {
             OwnedVehicle& ov = s.profile.vehicles[c.careerSlot];
             ov.condition = text;
@@ -190,7 +267,10 @@ void capture(CareerSession& s, const Sim& sim) {
 namespace {
 void saveBoth(CareerSession& s, const Sim& sim) {
     capture(s, sim);
-    if (s.write) s.profile.saveProfile(), saveWorld(s.world);
+    if (s.write) {
+        s.profile.saveProfile();
+        if (!s.guest) saveWorld(s.world);  // (a guest's world is the host's: it keeps it)
+    }
     s.sinceSave = 0;
 }
 }  // namespace
@@ -208,6 +288,7 @@ void end(CareerSession& s, const Sim& sim) {
     if (!s.active) return;
     saveBoth(s, sim);
     s.active = false;
+    s.guest = false;
     s.profile.on = false;  // (no career without a world: the game goes back to sandbox)
 }
 

@@ -34,5 +34,7 @@ bool paintOf(const std::string& text, CarPaint& out);
 // The same condition, stood somewhere else: its place (com, rot as net::dentPose gives them) replaced ("" if the text
 // isn't a condition).
 std::string posed(const std::string& text, const V3& com, const Quat& rot);
+// Where the text stands (its com and rot): false if it has none (or isn't a condition).
+bool poseOf(const std::string& text, V3& com, Quat& rot);
 
 }  // namespace carsave

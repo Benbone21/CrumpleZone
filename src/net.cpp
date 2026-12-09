@@ -130,7 +130,7 @@ bool okPos(const V3& p) { return okNum(p.x, kPosLimit) && okNum(p.y, kPosLimit) 
 
 
 // Race chatter only the host may say: a guest sending these is lying about who's in charge.
-bool hostOnlyChatter(const std::string& t) { return t.rfind("job", 0) == 0 || t.rfind("restart", 0) == 0 || t.rfind("procshift", 0) == 0 || t.rfind("mpdist", 0) == 0; }
+bool hostOnlyChatter(const std::string& t) { return t.rfind("job", 0) == 0 || t.rfind("restart", 0) == 0 || t.rfind("procshift", 0) == 0 || t.rfind("mpdist", 0) == 0 || t.rfind("career", 0) == 0; }
 
 std::vector<uint8_t> frame(MsgType t, const Writer& w) {
     std::vector<uint8_t> m;
@@ -450,6 +450,7 @@ void NetSession::close(const std::string& why) {
     levelIn.clear();
     levelInSerial = 0, levelInNext = 0;
     gameIn.clear();
+    career = CareerWorld();
     sessionId = 0;
     hostPort = 0;
 }
@@ -1005,6 +1006,20 @@ void NetSession::handle(Sim* sim, Conn* from, const std::vector<uint8_t>& msg) {
                     return;
                 }
             }
+            // (The host's career world: nothing from an older host, and anything that makes no sense is no career.)
+            career = CareerWorld();
+            if (r.ok && r.at < r.n && r.get<uint8_t>() == 1) {
+                CareerWorld cw;
+                cw.on = true;
+                cw.diff = r.get<uint8_t>(), cw.mode = r.get<uint8_t>();
+                cw.slug = net::sanitize(r.str(), 64), cw.name = net::sanitize(r.str(), 64);
+                const int n = r.get<uint16_t>();
+                for (int k = 0; k < n && r.ok; k++) {
+                    std::string key = net::sanitize(r.str(), 255);
+                    if (r.ok && !key.empty()) cw.opened.push_back(std::move(key));
+                }
+                if (r.ok && cw.diff < 3 && cw.mode < 2) career = std::move(cw);
+            }
             self = id;
             map = m;
             udpToken = token;
@@ -1184,6 +1199,21 @@ void NetSession::welcome(Sim& sim, Conn& c) {
         w.put<double>(pendingShift.t);
     }
     if (map == MAP_REAL) w.put<uint64_t>(realterrain::activeHash()), w.str(realterrain::activeName());  // (which real terrain: a guest needs the same file)
+    // The career world, if the host is in one (after everything an older guest reads: it ignores the rest and plays sandbox).
+    // u8 on; then u8 difficulty, u8 mode, str slug, str name, u16 n, n x str opened (as many as fit well under a message's 64 KB).
+    const CareerWorld cw = careerNow ? careerNow() : CareerWorld();
+    w.put<uint8_t>(cw.on ? 1 : 0);
+    if (cw.on) {
+        w.put<uint8_t>(cw.diff), w.put<uint8_t>(cw.mode), w.str(cw.slug), w.str(cw.name);
+        const size_t countAt = w.b.size();
+        w.put<uint16_t>(0);
+        uint16_t n = 0;
+        for (const std::string& k : cw.opened) {
+            if (k.empty() || k.size() > 255 || w.b.size() + 1 + k.size() > 60000 || n == 65535) continue;
+            w.str(k), n++;
+        }
+        std::memcpy(w.b.data() + countAt, &n, sizeof n);
+    }
     sendTo(c, frame(MSG_WELCOME, w));
     for (int k = 0; k < net::kMaxPeers; k++)
         if (players[k].active && k != c.peer) {

@@ -2232,6 +2232,7 @@ int main(int argc, char** argv) {
     }
     // Multiplayer session (see net.h).
     NetSession net;
+    net.careerNow = [&]() { return careersession::netInfo(careerRun); };  // (a host in a career world: whoever joins plays it as a career too)
     net.build = buildId();  // (told to the others: another build can handle differently)
     net::Finder finder;  // games on the local network, while the multiplayer page is open
     View lastView;
@@ -2542,7 +2543,9 @@ int main(int argc, char** argv) {
     };
     auto endCareer = [&](int how = CAREER_TO_SANDBOX) {
         if (!careerRun.active) return;
+        const bool hosted = net.role == NetSession::HOST && !careerRun.guest;
         careersession::end(careerRun, sim);  // (career.on goes off with it)
+        if (hosted && how != CAREER_RESTART) net.sendGame("career off");  // (the guests' careers here end with it)
         std::printf("career: %s %s\n", careerRun.write ? "saved" : "left (a scripted run: not written)", careerRun.world.slug.c_str());
         if (how == CAREER_RESTART) return;
         settings.career = false;
@@ -2588,6 +2591,35 @@ int main(int argc, char** argv) {
         hud.toast(careerRun.world.name + ": " + (pc.spec->model >= 0 ? vehicleCatalog()[pc.spec->model].name : "") + "  ($" + std::to_string(career.cash) + ")");
         std::printf("career: %s %s, %d vehicles\n", careerNext.start >= 0 ? "new world" : "continued", careerRun.world.slug.c_str(), sim.vehicleCount());
     };
+    // Joined a host that's in a career world (net.career): you play it as a career too, your own profile under its rules, in
+    // your vehicle `prefer` (a profile slot; -1 the one you drove last) where adopt parked you (careersession::beginGuest).
+    // After net.adopt. Leaving the session ends it (leaveSession), as the host leaving its career does ("career off").
+    auto joinCareer = [&](int prefer) {
+        if (net.role != NetSession::CLIENT || !net.career.on || careerRun.active) return;
+        careerRun.write = !careerQuiet;
+        std::string why;
+        if (!careersession::beginGuest(careerRun, sim, net.career, net.players[0].name, settings.playerName, prefer, &why)) {  // (a damaged profile: left alone)
+            std::printf("career: %s\n", why.c_str());
+            hud.toast(why + ": SANDBOX");
+            return;
+        }
+        profileDamaged = false;
+        settings.career = true;
+        saveSettings();
+        garagePath = configDir() + "/garage-career.txt";  // (career's own garage, as entering any career world)
+        garage = Garage();
+        garage.load(garagePath);
+        cachesMap = -1;
+        layLids();
+        const Car& pc = sim.cars[sim.player];
+        hud.toast("CAREER: " + careerRun.world.name + ", " + std::string(difficultyName(careerRun.world.diff)) + ": " +
+                  (pc.spec->model >= 0 ? vehicleCatalog()[pc.spec->model].name : "") + "  ($" + std::to_string(career.cash) + ")");
+        std::printf("career: guest in %s's world %s\n", net.players[0].name.c_str(), net.career.slug.c_str());
+    };
+    // The slot of the career vehicle you're in (your own world's), for joinCareer: the truck you join in. -1: none.
+    auto careerSlotNow = [&]() {
+        return careerRun.active && !careerRun.guest && sim.player >= 0 && sim.player < (int)sim.cars.size() ? sim.cars[sim.player].careerSlot : -1;
+    };
     // A new world went in (a map, a level, the editor, the camp): what the game keeps of the last one goes with it (a job, being on
     // foot, the crates). Set below, where that state lives. worldCareer: the mode (the save) this world's vehicles were put out in.
     std::function<void()> worldChanged;
@@ -2629,6 +2661,7 @@ int main(int argc, char** argv) {
     // vehicles go, and a guest's world was the host's, so the next one is its own again (its seed, its edits: a fresh build).
     auto leaveSession = [&](const std::string& why) {
         const bool wasGuest = net.role == NetSession::CLIENT || !net.ended.empty();
+        if (careerRun.guest) endCareer();  // (a guest's career in the host's world: your profile saved, your truck's shape home with it)
         if (net.active()) net.close(why);
         removeRemotes();
         if (wasGuest) {
@@ -2753,6 +2786,7 @@ int main(int argc, char** argv) {
             return;
         }
         World::setSessionSections(net.sections);
+        const int careerSlot = careerSlotNow();
         if (net.map == MAP_PROCEDURAL && net.proc.on) World::procSeed = net.proc.seed, World::procOriginSet = true, World::procOriginX = net.proc.ox, World::procOriginZ = net.proc.oz;  // (the host's window)
         loadMap(net.map), World::procOriginSet = false;  // (always the host's world as it is now, built afresh: never one this machine had up, from an earlier session or its own edits)
         if (net.map == MAP_PROCEDURAL && net.proc.sliding && sim.world.map == MAP_PROCEDURAL) {  // (joined in the 3 s before a slide: make it too)
@@ -2761,6 +2795,7 @@ int main(int argc, char** argv) {
         }
         net.adopt(sim);
         hud.toast("JOINED " + net.ownerName(0) + "'S GAME ON " + mapName(net.map));
+        joinCareer(careerSlot);
         std::printf("joined %s (player %d)\n", address.c_str(), net.self);
     };
     // ---- Levels: the list for the menu, playing one, and sharing it in multiplayer ----
@@ -4157,7 +4192,7 @@ int main(int argc, char** argv) {
                 timeScaleIdx = std::max(timeScaleIdx - 1, 0); sim.timeScale = kTimeScales[timeScaleIdx];
                 break;
             case RESET_WORLD:
-                if (careerRun.active) {  // (a career world: saved, then the same world again on the fresh map)
+                if (careerRun.active && !careerRun.guest) {  // (a career world: saved, then the same world again on the fresh map; a guest's is the host's)
                     endCareer(CAREER_RESTART);
                     careerNext.on = true, careerNext.world = careerRun.world, careerNext.start = -1;
                     careerLand(careerRun.world);
@@ -5639,6 +5674,7 @@ int main(int argc, char** argv) {
                     closeMenu();
                     run.stop();
                     World::setSessionSections(net.sections);
+                    const int careerSlot = careerSlotNow();
                     if (net.map == MAP_PROCEDURAL && net.proc.on) World::procSeed = net.proc.seed, World::procOriginSet = true, World::procOriginX = net.proc.ox, World::procOriginZ = net.proc.oz;  // (the host's window)
                     loadMap(net.map), World::procOriginSet = false;  // (always the host's world as it is now, built afresh: never one this machine had up, from an earlier session or its own edits)
                     if (net.map == MAP_PROCEDURAL && net.proc.sliding && sim.world.map == MAP_PROCEDURAL) {  // (joined in the 3 s before a slide: make it too)
@@ -5649,6 +5685,7 @@ int main(int argc, char** argv) {
                     hud.toast("JOINED " + net.ownerName(0) + "'S GAME ON " + mapName(net.map) + (net.myLink() == NetSession::LINK_RELAYED ? " (THROUGH THE RELAY)" : ""));
                     std::printf("joined (player %d)\n", net.self);
                     rememberJoin(joinWhat);
+                    joinCareer(careerSlot);  // (after the JOINED toast: says your cash in the host's career world)
                 } else if (st < 0) {
                     joinFailed();
                     std::printf("can't join: %s\n", net.error.c_str());
@@ -5764,6 +5801,11 @@ int main(int argc, char** argv) {
                     continue;
                 }
                 if (m.player >= 0 && m.player < net::kMaxPeers && repairIn.onMessage(sim, m.player, net.players[m.player].name, m.text, clock)) continue;  // a buddy's work on foot, jack, dropped part, repair
+                if (m.player == 0 && m.text == "career off") {  // the host left its career world: so does yours here
+                    net.career = NetSession::CareerWorld();
+                    if (careerRun.guest) endCareer();
+                    continue;
+                }
                 if (m.text == "jobstop") {
                     jobOn = false;
                     continue;
@@ -8022,7 +8064,7 @@ int main(int argc, char** argv) {
     }
     writeSuiteSummary();  // (the window closed part-way: what was done)
     if (!opt.bench) printFrameLog();  // (CZ_FRAMELOG=1 while playing: the frames since the 300th)
-    const std::string careerSlug = careerRun.active ? careerRun.world.slug : "";
+    const std::string careerSlug = careerRun.active && !careerRun.guest ? careerRun.world.slug : "";  // (a guest's world is the host's)
     endCareer(CAREER_QUIT);  // (quit from a menu, the window closed, a reload, a script's quit: a career world is saved)
     if (allocWatch && !allocFrames.empty()) {
         std::vector<uint64_t> v = allocFrames;

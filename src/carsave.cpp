@@ -478,6 +478,16 @@ std::string posed(const std::string& text, const V3& com, const Quat& rot) {
     return out;
 }
 
+bool poseOf(const std::string& text, V3& com, Quat& rot) {
+    std::map<std::string, std::string> kv;
+    if (!fields(text, kv)) return false;
+    double pc[3], pr[4];
+    if (!nums(kv["com"], pc, 3) || !nums(kv["rot"], pr, 4)) return false;
+    com = V3(pc[0], pc[1], pc[2]);
+    rot = Quat{pr[0], pr[1], pr[2], pr[3]};
+    return true;
+}
+
 bool restore(Sim& sim, Car& c, const std::string& text) {
     (void)sim;
     std::map<std::string, std::string> kv;

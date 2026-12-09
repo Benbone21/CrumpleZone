@@ -211,6 +211,18 @@ public:
         int64_t tx = 0, tz = 0;
         double due = 0;
     } proc;
+    // The host's career world (careersession.h), if it's playing one: whoever joins plays it as a career too, with their own
+    // profile (cash, parts, vehicles) under the host's world rules (its difficulty, and the caches and wrecks already opened
+    // in it). Host: careerNow says it at each welcome (unset, or on false: a sandbox game); it goes out after everything an
+    // older guest reads. Client: what came (on false: the host isn't in a career, or is a build from before this).
+    // The host leaving its career mid-session says "career off" (host-only chatter).
+    struct CareerWorld {
+        bool on = false;
+        uint8_t diff = 0, mode = 0;        // Difficulty, WorldMode (careerworld.h)
+        std::string slug, name;
+        std::vector<std::string> opened;   // the world's opened caches and searched wrecks ("MAP:ID"), as many as fit
+    } career;
+    std::function<CareerWorld()> careerNow;
     // Its window sliding: at shared time t every machine's world moves by d (new local = old local + d). States stamped before
     // t are in the old frame, from t on in the new: they're taken into this machine's frame as they come (frameFix).
     void scheduleShift(double t, const V3& d);  // (told by the host's "procshift", or the host deciding)

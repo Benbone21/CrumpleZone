@@ -9,6 +9,7 @@
 
 #include "career.h"
 #include "careerworld.h"
+#include "net.h"
 
 class Sim;
 
@@ -21,6 +22,9 @@ struct CareerSession {
     std::string player;   // your name (a world's left vehicles are by owner)
     bool write = true;    // false: nothing is ever written (scripted runs; the saves still count as done)
     std::map<int, int> placed;  // careerSlot -> the catalog vehicle put out for it (a car since swapped for another isn't saved over it)
+    // A guest in someone else's career world (beginGuest): the world is the host's (never written here), the profile is yours.
+    bool guest = false;
+    std::map<int, std::string> home;  // guest: careerSlot -> its condition before the visit (where it stands in its own world)
 };
 
 namespace careersession {
@@ -44,6 +48,19 @@ bool profileReadable(std::string* why = nullptr);
 void capture(CareerSession& s, const Sim& sim);
 // Counts the time played; true (and the profile and world saved) once kAutosaveEvery has passed since the last save.
 bool tick(CareerSession& s, const Sim& sim, double dt);
+// Joining a multiplayer game whose host is in a career world (NetSession::career): you play it as a career too, with your own
+// profile (read as begin reads it: your cash, parts and vehicles; a damaged one refuses, false and why) under the host's world
+// rules (its difficulty; its opened caches and searched wrecks). Nothing of the host's profile comes here and nothing of yours
+// goes there. One of your vehicles comes along: profile vehicle `prefer` if it's one, else the one you drove last (a starter,
+// added to the profile in no world, when you own none). It replaces your vehicles in the sim (not the others') where the
+// player's car stands now (the spot NetSession::adopt gave it), as it was saved: dents, fuel and all. The visit doesn't move
+// it: its condition comes home with you (capture), and it stands where it was left in its own world. Saves write only the
+// profile, never a world (the host keeps its world). Ends as any session does (end): career mode off.
+bool beginGuest(CareerSession& s, Sim& sim, const NetSession::CareerWorld& host, const std::string& hostName, const std::string& playerName,
+                int prefer = -1, std::string* why = nullptr);
+// What a host tells whoever joins about its career world (off unless it's in one of its own, not a guest's).
+NetSession::CareerWorld netInfo(const CareerSession& s);
+
 // Out of the world: capture, both saved, the session over and career mode off (profile.on: there's no career without a
 // world). Nothing when it isn't active.
 void end(CareerSession& s, const Sim& sim);
