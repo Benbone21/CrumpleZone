@@ -132,9 +132,9 @@ const Car* shownOf(const Sim& s, uint32_t id) {
 }
 
 // The window as main.cpp and server_main.cpp slide it, in numbers: rounded to a chunk, swapped `lag` s after it was asked for (the
-// machines' builds: SlideVote), or kSlideGo after anyone's kSlideUrgent from the edge it moves toward if that's sooner. Returns the farthest anyone
-// was from the window's middle while `go` moved them.
-double slideRun(std::vector<Body> b, double seconds, const std::function<void(std::vector<Body>&, double)>& go, double lag = kLead) {
+// machines' builds: SlideVote), or kSlideGo after anyone in `group` is kSlideUrgent from the edge it moves toward if that's sooner,
+// where groupFocus says (Referee). Returns the farthest anyone in `group` was from the window's middle while `go` moved them.
+double slideRun(std::vector<Body> b, double seconds, const std::function<void(std::vector<Body>&, double)>& go, double lag = kLead, uint32_t group = ~0u) {
     double centre[2] = {0, 0}, next[2] = {0, 0}, due = -1, worst = 0;
     const double dt = 1.0 / 60;
     for (double t = 0; t < seconds; t += dt) {
@@ -144,17 +144,20 @@ double slideRun(std::vector<Body> b, double seconds, const std::function<void(st
         double out = 0;
         for (Body& o : local) {
             o.p.x -= centre[0], o.p.z -= centre[1];
-            out = std::max(out, std::max(std::fabs(o.p.x), std::fabs(o.p.z)));
+            if ((group >> o.peer) & 1u) out = std::max(out, std::max(std::fabs(o.p.x), std::fabs(o.p.z)));
         }
         worst = std::max(worst, out);
         // (Only one near the edge the slide moves toward hurries it, as Referee::urgent: hurrying it does nothing for one behind.)
         bool hurry = false;
         const double in = kWindowHalf - kSlideUrgent, dx = next[0] - centre[0], dz = next[1] - centre[1];
-        for (const Body& o : local) hurry |= (dx > 0 && o.p.x > in) || (dx < 0 && o.p.x < -in) || (dz > 0 && o.p.z > in) || (dz < 0 && o.p.z < -in);
+        for (const Body& o : local) {
+            const unsigned e = ((group >> o.peer) & 1u) ? urgentEdges(o, in) : 0u;
+            hurry |= (dx > 0 && (e & 1)) || (dx < 0 && (e & 2)) || (dz > 0 && (e & 4)) || (dz < 0 && (e & 8));
+        }
         if (due >= 0 && hurry) due = std::min(due, t + kSlideGo);
         V3 f;
         bool edge = false;
-        if (due < 0 && focusOf(local, f, edge) && (edge || std::max(std::fabs(f.x), std::fabs(f.z)) >= kSlide)) {
+        if (due < 0 && groupFocus(local, group, f, edge) && (edge || std::max(std::fabs(f.x), std::fabs(f.z)) >= kSlide)) {
             next[0] = std::floor((centre[0] + f.x) / kChunk + 0.5) * kChunk, next[1] = std::floor((centre[1] + f.z) / kChunk + 0.5) * kChunk;
             due = t + lag;
         }
@@ -186,6 +189,16 @@ SCENARIO(netMpDistanceRules, "net/mp-distance-rules", "Who's too far and where t
     ctx.check("a player near the edge with the middle well off: a slide, before kSlide says", focusOf({body(0, -850, 0), body(1, 1300, 0)}, f, edge) && edge && std::fabs(f.x) < kSlide);
     ctx.check("alone: the window follows as ever", focusOf({body(0, 300, 0, 80, 0)}, f, edge) && std::fabs(f.x - 300) < 1e-9 && !edge);
     ctx.check("nobody: nowhere", !focusOf({}, f, edge));
+    // The group's room: a straggler is held only as far as that keeps the group kGroupRoom of the middle, and then a whole slide on.
+    ctx.check("a straggler near: the middle of the two, as ever", groupFocus({body(0, 900, 0), body(1, -900, 0)}, 1u, f, edge) && std::fabs(f.x) < 1e-9);
+    ctx.check("a straggler far behind the host: the window kept round the host, kSlide to spare",
+              groupFocus({body(0, 1300, 0), body(1, -1300, 0)}, 1u, f, edge) && std::fabs(f.x - (1300 - (kGroupRoom - kSlide))) < 1e-9 && edge, std::to_string(f.x));
+    // Urgent: only one of the group on their way off the land (Referee::urgent). Not stopped by the edge, nor already past it.
+    const double in = kWindowHalf - kSlideUrgent;
+    ctx.check("urgent: heading off the +x edge", urgentEdges(body(0, kWindowHalf - 60, 0, 30, 0), in) == 1u);
+    ctx.check("not urgent: stopped by the edge", urgentEdges(body(0, kWindowHalf - 10, 0), in) == 0u);
+    ctx.check("not urgent: going back in", urgentEdges(body(0, kWindowHalf - 10, 0, -30, 0), in) == 0u);
+    ctx.check("not urgent: past the edge already", urgentEdges(body(0, kWindowHalf + 200, 0, 30, 0), in) == 0u);
     // At speed, with slides that take their kLead. A convoy strung out to the limit, then a guest leaving a parked host until kHard.
     const double land = kWindowHalf, margin = land - 200;
     // (lag: how long a slide takes to go in. kLead: about a build; kSlideWait + kSlideGo: a machine that never says it's ready.)
@@ -196,13 +209,20 @@ SCENARIO(netMpDistanceRules, "net/mp-distance-rules", "Who's too far and where t
                 for (Body& o : b) o.p.x += v * dt;
             }, lag);
             // (On time, homeSpot's margin kept; with nobody ready, still on the land: a slide never waits till someone's off it.)
-            ctx.metric("convoy at the limit, " + std::to_string((int)v) + " m/s" + slow + ": farthest from the window's middle", w, "m", 0, lag > kLead ? land - 100 : margin + 1);
+            ctx.metric("convoy at the limit, " + std::to_string((int)v) + " m/s" + slow + ": farthest from the window's middle", w, "m", 0, lag > kLead ? land - 1 : margin + 1);
         }
         {
             const double v = 130;
             const double w = slideRun({body(0, 0, 0), body(1, 0, 0, v, 0)}, kHard / v, [&](std::vector<Body>& b, double dt) { b[1].p.x += v * dt; }, lag);
             ctx.metric("a guest leaving a parked host at 130 m/s, until kHard" + slow + ": farthest from the window's middle", w, "m", 0, land);
         }
+    }
+    {
+        // (The host's the group, driving away from a guest that's stopped: the window holds the guest only as far as it keeps the
+        // host kGroupRoom in. Held to the middle of the two, the host was driven into its edge and every slide went in unbuilt.)
+        const double v = 30;
+        const double w = slideRun({body(0, 0, 0, v, 0), body(1, 0, 0)}, kHard / v + 20, [&](std::vector<Body>& b, double dt) { b[0].p.x += v * dt; }, kLead, 1u);
+        ctx.metric("a host driving away from a stopped guest at 30 m/s, past kHard: the host's farthest from the window's middle", w, "m", 0, kWindowHalf - 150);
     }
     {
         const double v = 100;  // (leaving each other: the middle doesn't move)

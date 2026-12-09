@@ -77,6 +77,49 @@ bool focusOf(const std::vector<Body>& b, V3& focus, bool& edge) {
     return true;
 }
 
+static_assert(kGroupRoom == proc::kWindowHalf - 300, "kGroupRoom");
+
+unsigned urgentEdges(const Body& o, double in) {
+    // (Not one already past the edge, off the land: hurrying a slide to them only held every machine up while it was built, and
+    // over and over, as one the window had let go dropped back into the group and out again.)
+    const double half = in + kSlideUrgent;
+    if (std::fabs(o.p.x) > half || std::fabs(o.p.z) > half) return 0;
+    // (Nor one stopped there, or going back in: they aren't leaving the land. Only one on their way off it, kSlideUrgentTime ahead.)
+    if (!finite2(o.vel)) return 0;
+    const double v = std::max(std::fabs(o.vel.x), std::fabs(o.vel.z)), k = v > kLeadSpeed ? kLeadSpeed / v : 1.0;
+    const V3 p(o.p.x + o.vel.x * k * kSlideUrgentTime, 0, o.p.z + o.vel.z * k * kSlideUrgentTime);
+    const double going = 1;  // m/s outward
+    return (p.x > in && o.vel.x > going ? 1u : 0u) | (p.x < -in && o.vel.x < -going ? 2u : 0u) | (p.z > in && o.vel.z > going ? 4u : 0u) |
+           (p.z < -in && o.vel.z < -going ? 8u : 0u);
+}
+
+bool groupFocus(const std::vector<Body>& b, uint32_t group, V3& focus, bool& edge) {
+    if (!focusOf(b, focus, edge)) return false;
+    Box box;
+    for (const Body& o : b) {
+        if (!inSet(group, o.peer)) continue;
+        V3 p = o.p;
+        if (b.size() > 1 && finite2(o.vel)) {  // (as focusOf has it)
+            const double v = std::max(std::fabs(o.vel.x), std::fabs(o.vel.z)), k = v > kLeadSpeed ? kLeadSpeed / v : 1.0;
+            p.x += o.vel.x * k * kLead, p.z += o.vel.z * k * kLead;
+        }
+        box.add(p);
+    }
+    if (!box.any()) return true;
+    const V3 was = focus;
+    // (Each way: where focusOf put it if that keeps every one of the group kGroupRoom of it; if not, as near as keeps them kSlide
+    // nearer still, so the slide's a whole one: by the little it'd take, a group driving on asked for another every few seconds, each
+    // going in before it was built. A group wider than that: its middle.)
+    auto keep = [](double f, double lo, double hi) {
+        if (f >= hi - kGroupRoom && f <= lo + kGroupRoom) return f;
+        const double room = kGroupRoom - proc::kSlide, a = hi - room, z = lo + room;
+        return a > z ? (lo + hi) * 0.5 : std::min(std::max(f, a), z);
+    };
+    focus.x = keep(focus.x, box.lo.x, box.hi.x), focus.z = keep(focus.z, box.lo.z, box.hi.z);
+    if (focus.x != was.x || focus.z != was.z) edge = edge || std::max(std::fabs(focus.x), std::fabs(focus.z)) >= kEdgeMove;
+    return true;
+}
+
 void returnSpot(const Sim& sim, const std::vector<Body>& b, uint32_t group, size_t who, V3& p, double& yaw) {
     Box box;
     for (const Body& o : b)
@@ -239,11 +282,14 @@ void Referee::update(Sim& sim, NetSession& net, double now, const V3* me) {
         }
         held.erase(held.begin() + far);
     }
-    have_ = focusOf(held, focus_, edge_);
+    have_ = groupFocus(held, group_, focus_, edge_);
     const double in = sim.world.halfSize() - kSlideUrgent;
     // (The group's, not a straggler's: one the window's only holding till kHard is on its way back, not a reason to hurry everyone.)
     for (const Body& o : held)
-        if (inSet(group_, o.peer)) urgent_ |= (o.p.x > in ? 1u : 0u) | (o.p.x < -in ? 2u : 0u) | (o.p.z > in ? 4u : 0u) | (o.p.z < -in ? 8u : 0u);
+        if (inSet(group_, o.peer)) {
+            const unsigned e = urgentEdges(o, in);
+            urgent_ |= e;
+        }
     // (While a slide's on its way, only to a spot the window it brings holds: one that isn't waits at 0 for it. Slides can follow each
     // other for as long as the group's spread over the window, each waiting up to kSlideWait for the builds, so holding everyone for
     // any slide left one too far away there for good, and the one in front driving into the window's edge.)

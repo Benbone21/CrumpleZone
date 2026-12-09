@@ -12,8 +12,8 @@
 // Distances are the window's: the longer of the two axes between two players (it's a square), not the straight line.
 //
 // Why these numbers. Everyone sits inside the window while the box round them, at most kHard wide, is centred in it, within what a
-// slide lags by. A slide goes in once every machine has built it (SlideVote, below: about kLead; past kSlideWait, or with a vehicle
-// kSlideUrgent from the edge, it goes in anyway), so the window is about one lead late; it's aimed
+// slide lags by. A slide goes in once every machine has built it (SlideVote, below: about kLead; past kSlideWait, or with someone of
+// the group about to drive off the land, it goes in anyway), so the window is about one lead late; it's aimed
 // at where the players will be by then (the lead cancels for a steady convoy), and it's asked for as soon as a player is kEdge out
 // from the middle, not only when the middle has moved kSlide (from kSlide, 512, the window would give up 2 x 512 m of the 3072).
 //   the group at kLimit:         1100 m out + 32 (a chunk's rounding) + 3 s at 68 m/s = 1336: homeSpot's 200 m margin kept at 245 km/h
@@ -24,7 +24,8 @@
 // Who's too far: the biggest set of players that fits in a kLimit square; everyone else is. On a host's game the set has to have the
 // host in it, so guests are measured against the host; on the dedicated server one straggler can't take the rest with them, and of
 // two sets as big, the one that was the group goes on being it. The window keeps holding a straggler until kHard (its land, for the
-// countdown); past that it follows the group alone.
+// countdown), as far as that leaves the group kGroupRoom of its middle (groupFocus); past that it follows the group alone. A truck
+// the window's let go is on the edge's heights carried on: proc::shiftSim keeps it on them at each slide.
 //
 // On the wire: chatter from the host (NetSession::sendGame), so kVersion stays and an older guest just doesn't hear it (it's left
 // behind, as before, and the window goes on without it):
@@ -52,7 +53,10 @@ constexpr double kCool = 8;        // s after being sent back: the guest's move 
 constexpr double kLead = 3;        // s ahead a slide is aimed (where the players will be when it goes in: about when a build's done)
 constexpr double kSlideWait = 10;  // s: the most a slide waits for every machine to have its land built (SlideVote), then it goes anyway
 constexpr double kSlideGo = 0.5;   // s: the moment's named this far ahead once all are ready (the message's trip)
-constexpr double kSlideUrgent = 150;  // m in from the window's edge: someone the window holds out here, and a slide doesn't wait
+constexpr double kSlideUrgent = 40;  // m in from the window's edge: someone the window holds out here (or will be in
+constexpr double kSlideUrgentTime = 1.5;  // s at the speed they're going), and a slide doesn't wait
+// (About to drive off the land, where it's the edge's heights carried on: a slide that goes in before it's built holds every
+// machine's frame up till it is, seconds on a slow one, so it's only for that. Farther in, it waits for the builds.)
 constexpr double kEdge = 1200;     // m from the window's middle: a player out here asks for a slide...
 constexpr double kEdgeMove = 128;  // m: ...if it'd move the window at least this (so a group at rest never slides for nothing)
 constexpr double kLeadSpeed = 150; // m/s: the most a state's speed is believed
@@ -72,6 +76,14 @@ uint32_t groupOf(const std::vector<Body>& b, int must, uint32_t was);
 std::vector<double> distances(const std::vector<Body>& b, uint32_t group);
 // Where the window should go for these players (local). edge: a slide is wanted now, whatever kSlide says. False: nobody.
 bool focusOf(const std::vector<Body>& b, V3& focus, bool& edge);
+// focusOf the lot, kept where the group's (the bits of `group` among them) all are kGroupRoom of it, where they'll be when a slide
+// goes in: a straggler's held in the window as far as that goes, and no farther. Held to the middle of everyone, the one in front of
+// a group driving away from one was driven into the window's edge, and every slide then went in before it was built.
+bool groupFocus(const std::vector<Body>& b, uint32_t group, V3& focus, bool& edge);
+// The window's edges (1 +x, 2 -x, 4 +z, 8 -z) this one's past `in` (its half less kSlideUrgent) from its middle, or will be in
+// kSlideUrgentTime: none for one past the edge already (Referee::urgent).
+unsigned urgentEdges(const Body& o, double in);
+constexpr double kGroupRoom = 1236;  // m: the window's half (proc::kWindowHalf), less 300
 
 // The host's side. update() every frame on the procedural map; hear() every chatter message.
 class Referee {
@@ -111,8 +123,8 @@ private:
 // guest says so once its land is built and on the GPU; when all have (and the host itself), the host names the moment, kSlideGo
 // ahead, and everyone swaps then. (It used to name the moment kLead ahead up front: a machine whose build took longer had to finish
 // it, and upload it all, in one frame at that moment: seconds, the host's too, its relaying stopped with it, so every guest froze.)
-// It waits kSlideWait at most, and not at all with someone the window holds kSlideUrgent from its edge (Referee::urgent): then it
-// goes as it used to, a hitch for whoever isn't ready.
+// It waits kSlideWait at most, and not at all with someone of the group about to drive off the land the way it moves (Referee::urgent):
+// then it goes as it used to, a hitch for whoever isn't ready.
 // On the wire (chatter, so kVersion stays: an older guest hears the first procshift, then the second's moment, and swaps then):
 //   procshift <seed> <ox> <oz> <t>   host: build this window; swap at shared time t (first a fallback, kSlideWait + kSlideGo off;
 //                                    then, once everyone's ready, the moment)
