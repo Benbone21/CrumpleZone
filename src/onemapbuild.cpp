@@ -43,7 +43,7 @@ std::vector<World::RegionBuild*> World::startRegionBuilds() {
             props::setActiveRockScans(hulls);
             worldcache::bypass = bypass;
             parallelRowsCap = cap;
-            World::withShowcase = false, World::halfSizeOverride = 0, World::wildsKind = WILDS_MEADOW;
+            World::withShowcase = false, World::halfSizeOverride = 0, World::wildsKind = WILDS_MEADOW, World::regionPart = true;
             b->world = std::make_unique<World>(b->region->map);
         });
         out.push_back(b);

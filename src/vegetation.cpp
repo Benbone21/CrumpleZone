@@ -160,6 +160,12 @@ bool parse(const std::string& text, Palette& out, std::string* err) {
         } else if (key == "crown") {
             if (!need(1)) return false;
             out.crown = std::min(5, std::max(0, (int)num(0)));
+        } else if (key == "stand_trees") {
+            if (!need(1)) return false;
+            out.standTrees = std::min(1.0, std::max(0.0, num(0)));
+        } else if (key == "stand_shrubs") {
+            if (!need(1)) return false;
+            out.standShrubs = std::min(2000.0, std::max(0.0, num(0)));
         } else if (key == "dead") {
             if (!need(1)) return false;
             out.dead = std::min(1.0, std::max(0.0, num(0)));

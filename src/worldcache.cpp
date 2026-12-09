@@ -15,7 +15,7 @@
 
 namespace {
 const char kMagic[8] = {'C', 'Z', 'W', 'O', 'R', 'L', 'D', '1'};
-constexpr uint64_t kFormat = 8;  // 8: the plant biome areas (World::plantZones) and each tree's species; 5: the big map's regions' starts and roads (World::regionStarts, regionRoads); 6: its marked trails (World::trails); 7: maps built with detmath (the same on every machine)
+constexpr uint64_t kFormat = 9;  // 9: the plants fitted to the biomes (forest::fitToBiomes); 8: the plant biome areas (World::plantZones) and each tree's species; 5: the big map's regions' starts and roads (World::regionStarts, regionRoads); 6: its marked trails (World::trails); 7: maps built with detmath (the same on every machine)
 // bump with any change to what's written below or to how a map is built that the build id misses
 
 struct Out {
@@ -292,6 +292,7 @@ uint64_t keyFor(int map) {
     h.u64((uint64_t)map), h.num(World::halfSizeFor(map));
     if (map == MAP_REAL) h.u64(realterrain::activeHash());  // (the real terrain's DEM file and sidecar)
     h.u64(forest::standHash());  // (the biomes' palettes and the species files: what each tree grows as, and so its trunk)
+    h.u64(World::regionPart ? 1 : 0);  // (a part of the big map isn't fitted to the biomes on its own, forest::fitToBiomes: not the map alone)
     // The scanned rocks in use (the rocks' hulls come from them): which, and what they are.
     if (const props::HullLibrary* lib = props::activeRockScans()) {
         h.u64(lib->hulls.size());

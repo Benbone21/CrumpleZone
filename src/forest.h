@@ -48,6 +48,11 @@ double plantedHeight(const Tree& t);
 // The seven palettes' text and every species file's, hashed (0: no species files found): what the worlds' trees and their trunks
 // are made from. Two machines must agree on it to build the same world (the world cache's key, multiplayer's welcome).
 uint64_t standHash();
+// A hand-made map once built (World's constructor; not the procedural world or a real map, which plant by their own climate and
+// cover): its plants fitted to the biome areas its builder marked, by the palettes' `stand_trees` (the share of the trees planted
+// there that stay; their Poles go with them) and `stand_shrubs` (shrubs a hectare the ground carries at least: topped up where the
+// builder planted fewer). Maps planted before the biomes had a forest's trees on a prairie and next to nothing in a desert.
+void fitToBiomes(World& w);
 
 // Far copies: 0 the full model, 1 and 2 the models' own plainer ones (the "lod" param: fewer sides, small
 // bits left out), 3 the plainest of those boiled down (simplify) for trees far off.

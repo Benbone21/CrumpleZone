@@ -321,6 +321,17 @@ std::string bushiest(const World& w, int zone) {
     std::snprintf(b, sizeof b, "; %d bushes, most (%d) round %d,%d", total, best->second, best->first.first * 128 + 64, best->first.second * 128 + 64);
     return b;
 }
+// Each biome's area (ha) on a map, and its trees (perHa[0]) and shrubs (perHa[1]) a hectare, by the areas the builder marked.
+void perDensity(const World& w, double* ha, double perHa[2][PZ_COUNT]) {
+    size_t cells[PZ_COUNT] = {}, trees[PZ_COUNT] = {}, shrubs[PZ_COUNT] = {};
+    for (uint8_t z : w.plantZones) cells[z]++;
+    for (const Tree& t : w.trees) trees[w.plantZone(t.base.x, t.base.z)]++;
+    for (const Bush& u : w.bushes) shrubs[w.plantZone(u.p.x, u.p.z)]++;
+    for (int z = 0; z < PZ_COUNT; z++) {
+        ha[z] = cells[z] * World::kZoneRes * World::kZoneRes / 10000.0;
+        perHa[0][z] = ha[z] > 0 ? trees[z] / ha[z] : 0, perHa[1][z] = ha[z] > 0 ? shrubs[z] / ha[z] : 0;
+    }
+}
 std::string densest(const World& w, int zone) {
     std::set<int> ids = standTrees(zone);
     for (const char* dead : {"snag", "snag_broken", "snag_burnt", "deadfall"})
@@ -435,7 +446,27 @@ SCENARIO(procPlantsStandIns, "procplants/stand-ins", "A classic tree's Pole is t
     };
     static const char* const names[WILDS_COUNT] = {"meadow", "desert", "forest", "canyon", "wetland", "upland"};
     for (int kind = 0; kind < WILDS_COUNT; kind++) look(wilds(kind), names[kind]);
-    look(World(MAP_BACKCOUNTRY), "backcountry");
+    {
+        const World bc(MAP_BACKCOUNTRY);
+        look(bc, "backcountry");
+        // What the species' own Poles did on the big map: against the classic tree each was planted as (its height before stand_scale,
+        // its classic model's trunk), how many trunks are shorter, by how much, and how much thinner or thicker.
+        size_t n = 0, shorter = 0, thinner = 0, thicker = 0;
+        double cut = 0, cutMax = 0, rOld = 0, rNew = 0;
+        for (const Tree& t : bc.trees) {
+            if (t.kind == forest::kGenKind || t.species < 0) continue;
+            const Pole* pole = poleOf(bc, t);
+            if (!pole) continue;
+            n++;
+            const double was = 0.6 * forest::plantedHeight(t), now = pole->y1 - t.base.y, r0 = forest::trunkRadius(t.kind, t.design, forest::plantedHeight(t));
+            if (now < was - 0.01) shorter++, cut += was - now, cutMax = std::max(cutMax, was - now);
+            thinner += pole->r < r0 * 0.9, thicker += pole->r > r0 * 1.1, rOld += r0, rNew += pole->r;
+        }
+        char b[300];
+        std::snprintf(b, sizeof b, "the big map's %zu trees: %zu Poles shorter than the classic tree's (by %.1f m on average, at most %.1f m); %zu thinner and %zu thicker by over 10%%; mean radius %.3f m (classic %.3f m)",
+                      n, shorter, shorter ? cut / shorter : 0.0, cutMax, thinner, thicker, n ? rNew / n : 0.0, n ? rOld / n : 0.0);
+        ctx.note(b);
+    }
     ctx.check("every stand-in has its Pole", noPole == 0, std::to_string(noPole));
     ctx.check("no Pole stands over its drawn tree", tall == 0, std::to_string(tall));
     ctx.check("every Pole is its species' stem's radius at the tree's height", offPole == 0, std::to_string(offPole));
@@ -556,6 +587,19 @@ SCENARIO(procPlantsAreas, "procplants/biome-areas", "The plant biomes are areas 
         size_t count[PZ_COUNT] = {};
         for (uint8_t z : w.plantZones) count[z]++;
         for (int z = 1; z < PZ_COUNT; z++) ctx.note(std::string(plantZoneName(z)) + ": " + std::to_string((int)std::lround(1000.0 * count[z] / w.plantZones.size()) / 10.0).substr(0, 4) + "% of the big map; " + densest(w, z));
+        // How thick each biome grows (the palettes' stand_trees and stand_shrubs, forest::fitToBiomes): a prairie keeps a few of the
+        // trees the map planted there, a desert carries its shrubs and cacti.
+        double ha[PZ_COUNT], perHa[2][PZ_COUNT];
+        perDensity(w, ha, perHa);
+        for (int z = 1; z < PZ_COUNT; z++) {
+            char b[160];
+            std::snprintf(b, sizeof b, "%s: %.1f trees and %.0f shrubs a hectare on its %.0f ha of the big map", plantZoneName(z), perHa[0][z], perHa[1][z], ha[z]);
+            ctx.note(b);
+        }
+        ctx.metric("the big map's prairie: trees a hectare", perHa[0][PZ_PRAIRIE], "", 0.5, 8.0);
+        ctx.metric("the big map's prairie: shrubs a hectare", perHa[1][PZ_PRAIRIE], "", 60, 400);
+        ctx.metric("the big map's hot desert: shrubs a hectare", perHa[1][PZ_HOT_DESERT], "", 45, 400);
+        ctx.check("the big map's montane forest is a forest still", perHa[0][PZ_MONTANE] > 15, std::to_string(perHa[0][PZ_MONTANE]));
     }
     for (int map : {MAP_FRONTIER, MAP_MOUNTAIN}) {
         const World w(map);
@@ -564,6 +608,18 @@ SCENARIO(procPlantsAreas, "procplants/biome-areas", "The plant biomes are areas 
     {
         const World w = wilds(WILDS_DESERT);
         ctx.note(std::string("a desert level's wilds, hot_desert: ") + densest(w, PZ_HOT_DESERT));
+        double ha[PZ_COUNT], perHa[2][PZ_COUNT];
+        perDensity(w, ha, perHa);
+        ctx.metric("a desert level's wilds: shrubs a hectare", perHa[1][PZ_HOT_DESERT], "", 45, 400);
+    }
+    {
+        const World f(MAP_FRONTIER);
+        double ha[PZ_COUNT], perHa[2][PZ_COUNT];
+        perDensity(f, ha, perHa);
+        char b[160];
+        std::snprintf(b, sizeof b, "the Frontier's desert: %.0f ha, %.1f trees and %.0f shrubs a hectare", ha[PZ_HOT_DESERT], perHa[0][PZ_HOT_DESERT], perHa[1][PZ_HOT_DESERT]);
+        ctx.note(b);
+        ctx.metric("the Frontier's desert: shrubs a hectare (its circuit and rocks take some)", perHa[1][PZ_HOT_DESERT], "", 30, 400);
     }
     {
         const World f(MAP_FRONTIER), m(MAP_MOUNTAIN);

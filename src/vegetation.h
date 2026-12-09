@@ -19,6 +19,10 @@
 //   stand KEY SPECIES WEIGHT      on a classic map (no zones: forest.cpp sorts each plant into a biome by the ground it stands
 //                                 on), what a classic tree or bush is drawn as here: KEY pine | broadleaf | snag | dryland |
 //                                 bush | bush:KIND | dead | deadbush
+//   stand_trees SHARE             on a classic map, the share of the trees its builder planted on ground marked for this biome that
+//                                 stay (a prairie keeps a few in its draws); the rest are not planted (default 1)
+//   stand_shrubs N                on a classic map, shrubs a hectare this biome's marked ground carries at least: where the builder
+//                                 planted fewer, more are added (forest.h fitToBiomes; default 0)
 //   crown CELLS                   trees only where this many of the 5 cover samples round the spot are brush (a crown-sized patch)
 //   zone NAME TREES SHRUBS        rock | sand | lowland | upland | riparian | wash, a hectare of ground that carries plants
 //     tree SPECIES WEIGHT HMIN HMAX [crown R] [above E] [below E]   (the zone above's; heights in m; R: its crown's radius
@@ -76,6 +80,8 @@ struct Palette {
     std::map<std::string, std::vector<Stand>> stand;
     double dead = 0;   // `dead F`: the share of trees (and bushes) that are dead ones
     double dry = -1;   // `dry F`: the share of shrubs in their dry colours (-1: one in seven)
+    double standTrees = 1;   // `stand_trees F`: the share of a classic map's trees kept on ground marked for this biome
+    double standShrubs = 0;  // `stand_shrubs N`: shrubs a hectare a classic map's ground marked for this biome carries at least
     bool procedural = false;   // `plants procedural`: species are the plant generator's (plantgen.h) where it has one of that name
     ZoneRule zone[Z_COUNT];
     double maxTrees() const;   // the densest zone's (a hectare)

@@ -531,6 +531,8 @@ World::World(int m) : map(m) {
         else if (map == MAP_PROCEDURAL) buildProcedural();
         else if (map == MAP_REAL) buildReal();
         else buildProvingGround();
+        // The plants fitted to the biome areas the builder marked (forest.h): the procedural world and a real map plant by their own data.
+        if (!regionPart && map != MAP_PROCEDURAL && map != MAP_REAL) forest::fitToBiomes(*this);
         // The slab the player starts on (and the parked trucks): in the game's proving ground, as the other maps are always built.
         if ((map != MAP_PROVING_GROUND || withShowcase) && map != MAP_PROCEDURAL) addMapSpawnPads(*this);  // (the procedural world lays its own)
         wrecks::placeAll(*this);  // (the rusting wrecks out in the country: wrecks.h)

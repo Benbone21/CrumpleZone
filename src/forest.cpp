@@ -72,6 +72,7 @@ struct BiomeStand {
     bool ok = false;
     List tree[4], dead, bush[BUSH_KIND_COUNT], deadBush;
     double deadShare = 0, dry = -1;
+    double keepTrees = 1, shrubsHa = 0;  // (stand_trees, stand_shrubs)
 };
 struct Biomes {
     std::array<BiomeStand, PZ_COUNT> stand;
@@ -112,7 +113,7 @@ const Biomes& biomes() {
                 b.bush[c] = list(std::string("bush:") + plantKindName(c));
                 if (b.bush[c].empty()) b.bush[c] = any;
             }
-            b.deadShare = p.dead, b.dry = p.dry, b.ok = true;
+            b.deadShare = p.dead, b.dry = p.dry, b.keepTrees = p.standTrees, b.shrubsHa = p.standShrubs, b.ok = true;
         }
         r.hash = hh;
         return r;
@@ -201,6 +202,92 @@ void settleSpecies(const World& w, Tree& t) {
 double plantedHeight(const Tree& t) {
     const plantgen::Species* s = t.kind != kGenKind && t.species >= 0 ? plantgen::treeById(t.species) : nullptr;
     return s ? t.height / std::clamp(s->v("stand_scale"), 0.2, 1.0) : t.height;
+}
+
+void fitToBiomes(World& w) {
+    if (w.plantZones.empty() || w.zoneN <= 0) return;
+    // ---- Trees: a biome that keeps only a share of what the builder planted (a prairie: a few in its draws). Read as settleSpecies
+    // read it (the same spot and hash), so a tree kept is one of the species that biome grows. ----
+    std::vector<std::pair<double, double>> gone;
+    {
+        std::vector<Tree> kept;
+        kept.reserve(w.trees.size());
+        for (const Tree& t : w.trees) {
+            if (t.kind >= 0 && t.kind < kGenKind && w.plantZone(t.base.x, t.base.z) != PZ_NONE) {
+                const uint32_t h = plantHash(w, t.base.x, t.base.z) * 2654435761u ^ 0x5bd1e995u;
+                const BiomeStand& bs = biomeStand(plantBiomeAt(w, t.base.x, t.base.z, h));
+                if (bs.ok && bs.keepTrees < 1 && mk::hash01(h, 7) >= bs.keepTrees) {
+                    gone.push_back({t.base.x, t.base.z});
+                    continue;
+                }
+            }
+            kept.push_back(t);
+        }
+        w.trees.swap(kept);
+    }
+    if (!gone.empty()) {  // (and their trunks: each Pole stood where its tree stood)
+        std::sort(gone.begin(), gone.end());
+        std::vector<Pole> kept;
+        kept.reserve(w.poles.size());
+        for (const Pole& p : w.poles)
+            if (!std::binary_search(gone.begin(), gone.end(), std::make_pair(p.x, p.z))) kept.push_back(p);
+        w.poles.swap(kept);
+    }
+    // ---- Shrubs: a biome whose ground carries at least so many a hectare (a desert's creosote and cacti) gets them where the builder
+    // planted fewer: each 16 m cell marked for it topped up, at spots from a hash of where the cell is in the world, on open natural
+    // ground only (no road, trail, pad, water, building or steep bank). Nothing to hit: the world's colliders are as they were. ----
+    bool anyShrubs = false;
+    for (int k = 1; k < PZ_COUNT; k++) anyShrubs |= biomeStand(k).ok && biomeStand(k).shrubsHa > 0;
+    if (!anyShrubs) return;
+    const int n = w.zoneN;
+    const double res = World::kZoneRes, half = w.halfSize();
+    std::vector<uint16_t> count((size_t)n * n, 0);
+    auto cellOf = [&](double v) { return std::min(std::max((int)std::floor((v + half) / res), 0), n - 1); };
+    for (const Bush& b : w.bushes) {
+        uint16_t& c = count[(size_t)cellOf(b.p.x) * n + cellOf(b.p.z)];
+        c = (uint16_t)std::min(60000, c + 1);
+    }
+    auto inBuilding = [&](double x, double z) {
+        for (const Box& b : w.boxes)
+            if (!b.rock && (b.c.x - x) * (b.c.x - x) + (b.c.z - z) * (b.c.z - z) < (b.bound + 1.5) * (b.bound + 1.5)) return true;
+        return false;
+    };
+    // (roadAt's `near` is any paint, a desert's too: a road, trail, pad or track painted within 3 m, or a road's verge on plain ground)
+    auto nearRoad = [&](double x, double z) {
+        for (int k = 0; k < 5; k++) {
+            const RoadInfo r = w.roadAt(x + (k == 1 ? 3.0 : k == 2 ? -3.0 : 0.0), z + (k == 3 ? 3.0 : k == 4 ? -3.0 : 0.0));
+            if (r.paint == PAINT_ROAD || r.paint == PAINT_TRAIL || r.paint == PAINT_PAD || r.paint == PAINT_TRACK || r.paint == PAINT_FREEWAY || r.paint == PAINT_GRAVEL) return true;
+            if (r.near && r.paint == PAINT_NONE) return true;
+        }
+        return false;
+    };
+    static const int kHabitat[PZ_COUNT] = {HAB_MEADOW, HAB_MEADOW, HAB_DESERT, HAB_CANYON, HAB_MEADOW, HAB_WETLAND, HAB_FOREST, HAB_UPLAND};
+    for (int i = 0; i < n; i++)
+        for (int j = 0; j < n; j++) {
+            const int zone = w.plantZones[(size_t)i * n + j];
+            if (zone == PZ_NONE) continue;
+            const BiomeStand& bs = biomeStand(zone);
+            if (!bs.ok || bs.shrubsHa <= 0) continue;
+            const double x0 = -half + i * res, z0 = -half + j * res;
+            const double want = bs.shrubsHa * res * res / 10000.0 - count[(size_t)i * n + j];
+            if (want <= 0) continue;
+            const uint32_t hc = plantHash(w, x0 + 0.5 * res, z0 + 0.5 * res) ^ 0x68e31da4u;
+            const int tries = std::min(16, (int)std::ceil(want));
+            for (int k = 0; k < tries; k++) {
+                if (k + 1 > want && mk::hash01(hc, 100 + k) >= want - k) break;  // (the last one by the fraction left)
+                const double x = x0 + (0.08 + 0.84 * mk::hash01(hc, 2 * k)) * res, z = z0 + (0.08 + 0.84 * mk::hash01(hc, 2 * k + 1)) * res;
+                const int id = w.cellIndex(x, z);
+                if (id < 0) continue;
+                const int paint = w.cellPaint(id), surf = w.cellSurface(id);
+                if (!(paint == PAINT_NONE || paint == PAINT_DESERT || paint == PAINT_SAND || paint == PAINT_SCREE || paint == PAINT_REDROCK)) continue;
+                if (surf == SURF_MUD || surf == SURF_WET || surf == SURF_ICE) continue;
+                const double y = w.height(x, z);
+                if (w.waterLevel(x, z) > y - 0.5 || w.normal(x, z).y < 0.82) continue;
+                if (plantBiome(w, x, z) != zone || nearRoad(x, z) || inBuilding(x, z)) continue;
+                const uint32_t hb = plantHash(w, x, z);
+                w.bushes.push_back(growBush(V3(x, y, z), kHabitat[zone], false, mk::hash01(hb, 21), (float)(0.8 + 0.4 * mk::hash01(hb, 22))));
+            }
+        }
 }
 
 uint64_t standHash() {

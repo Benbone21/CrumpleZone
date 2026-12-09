@@ -3,6 +3,8 @@ name DRY PRAIRIE
 plants procedural
 dead 0.08
 dry 0.5
+stand_trees 0.2         # classic maps: one tree in five the builder planted on prairie stays (the draws keep theirs: by water it's riparian)
+stand_shrubs 70         # and at least 70 grasses and shrubs a hectare
 stand pine juniper 3
 stand pine ponderosa 2
 stand broadleaf cottonwood 3

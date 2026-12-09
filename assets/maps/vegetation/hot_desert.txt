@@ -5,6 +5,7 @@ name HOT DESERT
 plants procedural
 dead 0.18
 dry 0.45
+stand_shrubs 60         # classic maps: at least 60 shrubs and cacti a hectare on ground marked hot desert
 stand pine mesquite 4
 stand pine palo_verde 3
 stand pine saguaro 3

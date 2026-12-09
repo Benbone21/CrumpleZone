@@ -368,6 +368,9 @@ public:
     static inline thread_local int64_t procOriginX = 0, procOriginZ = 0;
     // The WildsKind the next MAP_WILDS is built as (a level's `terrain`: see levelWorld in level.h). Per thread, like withShowcase.
     static inline thread_local int wildsKind = WILDS_MEADOW;
+    // Set on the threads that build the big map's regions (onemapbuild.cpp): a part of a map, not a map, so its plants are fitted to the
+    // biomes once, with the big map's (forest::fitToBiomes).
+    static inline thread_local bool regionPart = false;
     // The park's obstacle sections (sections.h), in the order they're driven: where each starts.
     struct SectionSpot {
         std::string name;
