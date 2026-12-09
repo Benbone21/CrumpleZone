@@ -207,3 +207,67 @@ SCENARIO(teleportBlownApart, "hitches/teleport-blown-apart", "Teleporting a car 
     ctx.run(2.0);
     ctx.check("and it sits there in one piece", ctx.sim.cars[ctx.sim.player].finite() && !Sim::blownApart(ctx.sim.cars[ctx.sim.player]));
 }
+
+// Why the guest's truck was blown apart in the first place: parked out past the window's edge while the group drove on, where the
+// land is the edge's heights carried on out (World::height clamps). Each slide brought a window with another edge, and the ground
+// jumped metres up through the truck: 3851 m/s at the first. Now shiftSim sets one out there down on the new ground.
+SCENARIO(slideOutsideWindow, "hitches/slide-outside-window", "A truck parked out past the window's edge rides out eight slides whole (the ground there changes with each); one in the window is only moved, to the bit") {
+    int64_t sx0, sz0;
+    double yaw0;
+    proc::ProcWorld::forSeed(12345).start(sx0, sz0, yaw0);
+    auto windowAt = [&](int64_t ox, int64_t oz) {
+        World::procSeed = 12345, World::procOriginSet = true, World::procOriginX = ox, World::procOriginZ = oz;
+        World w(MAP_PROCEDURAL);
+        World::procOriginSet = false;
+        return w;
+    };
+    // (The truck out there in a Sim of its own, stepped as the harness does: out there the land's an edge's heights carried on,
+    // spikes metres high a few metres apart, and the harness's check of nodes against the heights between grid points isn't
+    // meaningful on it. What's tested is that it stays whole, and how fast anything goes.)
+    Sim out;
+    out.world = windowAt(sx0, sz0);
+    out.addCar(vehicleCatalog()[3], V3(0, out.world.clearY(0, 0) + 0.6, 0), 0, V3(0.2, 0.2, 0.2));
+    out.player = 0;
+    out.teleportCar(0, 1700, 0, 0);
+    auto runOut = [&](double secs, double& fastest) {
+        for (double t = 0; t < secs; t += Ctx::kFrame) {
+            out.advance(Ctx::kFrame, 1000);
+            for (const Node& n : out.cars[0].nodes) fastest = std::max(fastest, len(n.v));
+        }
+    };
+    double fastest = 0;
+    runOut(3.0, fastest);
+    fastest = 0;
+    ctx.sim.world = out.world;
+    ctx.add(vehicleCatalog()[3], -1400, 0, 0);  // (in the window: each slide moves the land 512 m toward +x, and this one with it)
+    ctx.run(3.0);
+    int64_t ox = out.world.proc.ox, oz = out.world.proc.oz;
+    bool whole = true, exact = true;
+    int checked = 0;
+    for (int k = 0; k < 8; k++) {
+        const int64_t nox = ox - 512, noz = oz + 256 * ((k % 3) - 1);
+        const V3 d((double)(ox - nox), 0, (double)(oz - noz));
+        Car& in = ctx.sim.cars[0];
+        std::vector<V3> before;
+        for (const Node& n : in.nodes) before.push_back(n.p);
+        out.world = windowAt(nox, noz);
+        proc::shiftSim(out, d);
+        ctx.sim.world = out.world;
+        proc::shiftSim(ctx.sim, d);
+        const double h = ctx.sim.world.halfSize() - 50;
+        if (std::max(std::max(std::fabs(in.bbMin.x), std::fabs(in.bbMax.x)), std::max(std::fabs(in.bbMin.z), std::fabs(in.bbMax.z))) < h) {
+            checked++;
+            for (size_t i = 0; i < before.size(); i++)
+                exact = exact && in.nodes[i].p.x == before[i].x + d.x && in.nodes[i].p.y == before[i].y && in.nodes[i].p.z == before[i].z + d.z;
+        }
+        ox = nox, oz = noz;
+        runOut(3.0, fastest);
+        ctx.run(3.0);
+        whole &= !Sim::blownApart(out.cars[0]) && out.cars[0].finite();
+    }
+    const V3 p = out.cars[0].frame().com;
+    ctx.check("(still out past the window's edge)", std::max(std::fabs(p.x), std::fabs(p.z)) > out.world.halfSize());
+    ctx.check("whole after every slide", whole);
+    ctx.metric("fastest any node went", fastest, "m/s", 0, 40);
+    ctx.check("a truck in the window: moved by each slide, nothing else", exact && checked >= 3, std::to_string(checked) + " slides");
+}

@@ -4482,10 +4482,30 @@ double farHeight(const World& w, double x, double z) {
 }
 
 void shiftSim(Sim& sim, const V3& d) {
+    // (sim.world is the new window already.) Past a window's edge the land is its edge's heights carried on out (World::height
+    // clamps), and a new window has another edge: a truck left out there (a guest's, parked while the group drove on) had the
+    // ground jump metres up through it at a slide, and blew apart, nodes km apart. One out past the new window's edge is moved onto
+    // what's under it now. (In the window the land's the same in both, to the bit: nothing there is touched.)
+    const double half = sim.world.halfSize();
     for (Car& c : sim.cars) {
         c.translate(d);
         c.spawnPos += d, c.jackFoot += d;  // (not shoveP: an offset, not a place)
         for (V3& g : c.glassBursts) g += d;
+        if (c.remote || c.nodes.empty() || Sim::blownApart(c)) continue;  // (a remote's nodes come from its owner)
+        if (std::max(std::max(std::fabs(c.bbMin.x), std::fabs(c.bbMax.x)), std::max(std::fabs(c.bbMin.z), std::fabs(c.bbMax.z))) < half) continue;
+        // (Out there the land's the edge's heights carried on: jagged, metres apart. When it's changed under the truck, the truck's
+        // moved up or down as it is, speed kept, to just over the highest of it under its outline, and drops onto it from there: set
+        // down among it, a spike between two nodes came up through the body. Unless the ground's about where it was, a tire pressed
+        // a few cm in: then it's left be.)
+        double clear = 1e9, low = 1e18;
+        for (const Node& n : c.nodes) clear = std::min(clear, n.p.y - sim.world.height(n.p.x, n.p.z)), low = std::min(low, n.p.y);
+        if (clear < -0.15 || clear > 0.5) {
+            double top = -1e18;
+            for (double x = c.bbMin.x; x <= c.bbMax.x + 0.5; x += 0.5)
+                for (double z = c.bbMin.z; z <= c.bbMax.z + 0.5; z += 0.5) top = std::max(top, sim.world.height(std::min(x, c.bbMax.x), std::min(z, c.bbMax.z)));
+            c.translate(V3(0, top + 0.05 - low, 0));
+            c.wake();
+        }
     }
     for (LooseWheel& lw : sim.looseWheels) lw.p += d;
     for (Rope& r : sim.ropes) {
