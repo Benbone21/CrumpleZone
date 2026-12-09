@@ -132,7 +132,7 @@ const Car* shownOf(const Sim& s, uint32_t id) {
 }
 
 // The window as main.cpp and server_main.cpp slide it, in numbers: rounded to a chunk, swapped `lag` s after it was asked for (the
-// machines' builds: SlideVote), or kSlideGo after anyone's kSlideUrgent from the edge if that's sooner. Returns the farthest anyone
+// machines' builds: SlideVote), or kSlideGo after anyone's kSlideUrgent from the edge it moves toward if that's sooner. Returns the farthest anyone
 // was from the window's middle while `go` moved them.
 double slideRun(std::vector<Body> b, double seconds, const std::function<void(std::vector<Body>&, double)>& go, double lag = kLead) {
     double centre[2] = {0, 0}, next[2] = {0, 0}, due = -1, worst = 0;
@@ -147,7 +147,11 @@ double slideRun(std::vector<Body> b, double seconds, const std::function<void(st
             out = std::max(out, std::max(std::fabs(o.p.x), std::fabs(o.p.z)));
         }
         worst = std::max(worst, out);
-        if (due >= 0 && out > kWindowHalf - kSlideUrgent) due = std::min(due, t + kSlideGo);
+        // (Only one near the edge the slide moves toward hurries it, as Referee::urgent: hurrying it does nothing for one behind.)
+        bool hurry = false;
+        const double in = kWindowHalf - kSlideUrgent, dx = next[0] - centre[0], dz = next[1] - centre[1];
+        for (const Body& o : local) hurry |= (dx > 0 && o.p.x > in) || (dx < 0 && o.p.x < -in) || (dz > 0 && o.p.z > in) || (dz < 0 && o.p.z < -in);
+        if (due >= 0 && hurry) due = std::min(due, t + kSlideGo);
         V3 f;
         bool edge = false;
         if (due < 0 && focusOf(local, f, edge) && (edge || std::max(std::fabs(f.x), std::fabs(f.z)) >= kSlide)) {
@@ -418,12 +422,24 @@ SCENARIO(netMpDistanceLimit, "net/mp-distance-limit", "A host and a guest on the
     ctx.check("past kHard: the banner came first", seen >= 0 && back > seen, std::to_string(seen) + " then " + std::to_string(back));
     ctx.metric("past kHard: brought back after", back, "s", kMinWarned, kCountdown - 1);
 
-    // In the seconds before a slide nobody's sent anywhere: it waits for the new window.
+    // In the seconds before a slide whose window won't hold the spot by the group, nobody's sent anywhere: it waits for the new window.
     me.put(hostX + kLimit + 80, 0);
-    host.scheduleShift(host.sharedTime(ctx.t) + 60, V3());
-    me.net.scheduleShift(host.sharedTime(ctx.t) + 60, V3());
+    const double due = host.sharedTime(ctx.t) + 60;
+    const V3 away2(hostX < 0 ? -2600 : 2600, 0, 0);  // (the group's spot out past the edge of the window it brings)
+    host.scheduleShift(due, away2);
+    me.net.scheduleShift(due, away2);
+    size_t heard = said.size();
     ctx.run(kCountdown + 1, frameBoth);
-    ctx.check("a slide on its way: held", me.moved == 2, std::to_string(me.moved));
+    bool sent = false;
+    for (size_t k = heard; k < said.size(); k++) sent |= has(said[k], "BROUGHT BACK TO THE GROUP");
+    ctx.check("a slide on its way that won't hold the spot: held", me.moved == 2 && !sent, std::to_string(me.moved));
+    // One that holds it: sent now (slides can follow one another for as long as the group's spread: held for each, a guest past the
+    // limit stayed there). The guest goes in the frame its slide does.
+    host.scheduleShift(due, V3()), me.net.scheduleShift(due, V3());
+    heard = said.size();
+    ctx.run(0.5, frameBoth);
+    for (size_t k = heard; k < said.size(); k++) sent |= has(said[k], "BROUGHT BACK TO THE GROUP");
+    ctx.check("a slide on its way whose window holds the spot: sent back without waiting for it", sent);
     host.shiftNow(), me.net.shiftNow();
     ctx.run(1.5, frameBoth);
     ctx.check("the slide's done: brought back", me.moved == 3, std::to_string(me.moved));

@@ -218,6 +218,7 @@ public:
     bool shiftPending() const { return shiftOn; }
     V3 frameFix(double stamp) const;  // (something placed at this moment on the shared clock, into this machine's frame)
     double shiftDue() const { return pendingShift.t; }
+    V3 shiftBy() const { return pendingShift.d; }
 
     // A shared secret. Host: if set, guests must prove they know it (an HMAC of a fresh
     // challenge; the password itself never goes over the wire). Client: what to offer. Kept

@@ -6292,7 +6292,7 @@ int main(int argc, char** argv) {
                         slideVote.begin(sim.world.proc.seed, ox, oz, sharedNow);
                     }
                     if (!net.shiftPending()) slideVote.end();
-                    if (slideVote.go(mpdist::slideNeed(net), procStream.ready(slideVote.seed(), slideVote.ox(), slideVote.oz()), referee.urgent(), sharedNow)) {
+                    if (slideVote.go(mpdist::slideNeed(net), procStream.ready(slideVote.seed(), slideVote.ox(), slideVote.oz()), referee.urgent((double)(slideVote.ox() - sim.world.proc.ox), (double)(slideVote.oz() - sim.world.proc.oz)), sharedNow)) {
                         const double due = std::min(net.shiftDue(), sharedNow + mpdist::kSlideGo);
                         net.sendGame(mpdist::shiftMessage(slideVote.seed(), slideVote.ox(), slideVote.oz(), due));
                         net.scheduleShift(due, V3((double)(sim.world.proc.ox - slideVote.ox()), 0, (double)(sim.world.proc.oz - slideVote.oz())));

@@ -83,8 +83,9 @@ public:
     bool focus(V3& f, bool& edge) const { return f = focus_, edge = edge_, have_; }
     std::vector<std::string> events;  // for the HUD or the server's log
     uint32_t group() const { return group_; }
-    // Someone in the group is within kSlideUrgent of the window's edge: a slide on its way can't wait for a slow machine (SlideVote).
-    bool urgent() const { return urgent_; }
+    // Someone in the group is within kSlideUrgent of the edge of the window that a slide by (dx, dz) (the new origin less the old)
+    // moves toward: it can't wait for a slow machine (SlideVote). One near the edge it moves away from isn't helped by hurrying it.
+    bool urgent(double dx, double dz) const { return (dx > 0 && (urgent_ & 1)) || (dx < 0 && (urgent_ & 2)) || (dz > 0 && (urgent_ & 4)) || (dz < 0 && (urgent_ & 8)); }
 
 private:
     enum Phase { CLEAR, WARNED, COUNTING, COOLING };
@@ -100,7 +101,8 @@ private:
     Seat seats_[net::kMaxPeers];
     uint32_t group_ = 0;
     V3 focus_;
-    bool have_ = false, edge_ = false, urgent_ = false;
+    bool have_ = false, edge_ = false;
+    unsigned urgent_ = 0;  // edges someone in the group is near: 1 +x, 2 -x, 4 +z, 8 -z
     std::vector<Body> bodies(const Sim& sim, const NetSession& net, double now, const V3* me) const;
     void sendBack(Sim& sim, NetSession& net, const std::vector<Body>& b, size_t who, double now);
 };

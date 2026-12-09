@@ -312,7 +312,7 @@ int main(int argc, char** argv) {
                     });
                 }
             } else if (slideVote.go(mpdist::slideNeed(net), nextWindow.valid() && nextWindow.wait_for(std::chrono::seconds(0)) == std::future_status::ready,
-                                    referee.urgent(), shared)) {
+                                    referee.urgent((double)(slideVote.ox() - sim.world.proc.ox), (double)(slideVote.oz() - sim.world.proc.oz)), shared)) {
                 const double due = std::min(net.shiftDue(), shared + mpdist::kSlideGo);
                 net.sendGame(mpdist::shiftMessage(slideVote.seed(), slideVote.ox(), slideVote.oz(), due));
                 net.scheduleShift(due, V3((double)(sim.world.proc.ox - slideVote.ox()), 0, (double)(sim.world.proc.oz - slideVote.oz())));

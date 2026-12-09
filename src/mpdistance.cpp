@@ -167,7 +167,8 @@ void Referee::sendBack(Sim& sim, NetSession& net, const std::vector<Body>& b, si
 }
 
 void Referee::update(Sim& sim, NetSession& net, double now, const V3* me) {
-    have_ = edge_ = urgent_ = false;
+    have_ = edge_ = false;
+    urgent_ = 0;
     if (sim.world.map != MAP_PROCEDURAL || net.role != NetSession::HOST) return;
     for (int peer = 1; peer < net::kMaxPeers; peer++)
         if (!net.players[peer].active) seats_[peer] = Seat();
@@ -241,11 +242,23 @@ void Referee::update(Sim& sim, NetSession& net, double now, const V3* me) {
     have_ = focusOf(held, focus_, edge_);
     const double in = sim.world.halfSize() - kSlideUrgent;
     // (The group's, not a straggler's: one the window's only holding till kHard is on its way back, not a reason to hurry everyone.)
-    for (const Body& o : held) urgent_ = urgent_ || (inSet(group_, o.peer) && (std::fabs(o.p.x) > in || std::fabs(o.p.z) > in));
-    // (Not while a slide's on its way: the spot might not be in the window it brings. It holds at 0 for those seconds.)
-    if (!net.shiftPending())
-        for (size_t i = 0; i < b.size(); i++)
-            if (fire[i]) sendBack(sim, net, b, i, now);
+    for (const Body& o : held)
+        if (inSet(group_, o.peer)) urgent_ |= (o.p.x > in ? 1u : 0u) | (o.p.x < -in ? 2u : 0u) | (o.p.z > in ? 4u : 0u) | (o.p.z < -in ? 8u : 0u);
+    // (While a slide's on its way, only to a spot the window it brings holds: one that isn't waits at 0 for it. Slides can follow each
+    // other for as long as the group's spread over the window, each waiting up to kSlideWait for the builds, so holding everyone for
+    // any slide left one too far away there for good, and the one in front driving into the window's edge.)
+    for (size_t i = 0; i < b.size(); i++) {
+        if (!fire[i]) continue;
+        if (net.shiftPending()) {
+            V3 p;
+            double yaw = 0;
+            returnSpot(sim, b, group_, i, p, yaw);
+            const V3 d = net.shiftBy();
+            const double in = sim.world.halfSize() - Sim::kHomeMargin;
+            if (std::fabs(p.x + d.x) > in || std::fabs(p.z + d.z) > in) continue;
+        }
+        sendBack(sim, net, b, i, now);
+    }
 }
 
 // ---- A guest -------------------------------------------------------------------------------------------------------------------
