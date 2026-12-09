@@ -12,7 +12,8 @@
 // Distances are the window's: the longer of the two axes between two players (it's a square), not the straight line.
 //
 // Why these numbers. Everyone sits inside the window while the box round them, at most kHard wide, is centred in it, within what a
-// slide lags by. A slide is told kLead ahead and goes in on time on every machine, so the window is one lead late at most; it's aimed
+// slide lags by. A slide goes in once every machine has built it (SlideVote, below: about kLead; past kSlideWait, or with a vehicle
+// kSlideUrgent from the edge, it goes in anyway), so the window is about one lead late; it's aimed
 // at where the players will be by then (the lead cancels for a steady convoy), and it's asked for as soon as a player is kEdge out
 // from the middle, not only when the middle has moved kSlide (from kSlide, 512, the window would give up 2 x 512 m of the 3072).
 //   the group at kLimit:         1100 m out + 32 (a chunk's rounding) + 3 s at 68 m/s = 1336: homeSpot's 200 m margin kept at 245 km/h
@@ -48,7 +49,10 @@ constexpr double kCountdown = 6;   // s from past kLimit to being brought back
 constexpr double kMinWarned = 2;   // s: at kHard it's now, but never without the banner up this long first
 constexpr double kJoinGrace = 8;   // s a new player is left alone (the spawn logic has placed them; their first states are coming)
 constexpr double kCool = 8;        // s after being sent back: the guest's move has to get here; nothing is said or done again meanwhile
-constexpr double kLead = 3;        // s a slide is told ahead (main.cpp, server_main.cpp)
+constexpr double kLead = 3;        // s ahead a slide is aimed (where the players will be when it goes in: about when a build's done)
+constexpr double kSlideWait = 10;  // s: the most a slide waits for every machine to have its land built (SlideVote), then it goes anyway
+constexpr double kSlideGo = 0.5;   // s: the moment's named this far ahead once all are ready (the message's trip)
+constexpr double kSlideUrgent = 150;  // m in from the window's edge: someone the window holds out here, and a slide doesn't wait
 constexpr double kEdge = 1200;     // m from the window's middle: a player out here asks for a slide...
 constexpr double kEdgeMove = 128;  // m: ...if it'd move the window at least this (so a group at rest never slides for nothing)
 constexpr double kLeadSpeed = 150; // m/s: the most a state's speed is believed
@@ -79,6 +83,8 @@ public:
     bool focus(V3& f, bool& edge) const { return f = focus_, edge = edge_, have_; }
     std::vector<std::string> events;  // for the HUD or the server's log
     uint32_t group() const { return group_; }
+    // Someone in the group is within kSlideUrgent of the window's edge: a slide on its way can't wait for a slow machine (SlideVote).
+    bool urgent() const { return urgent_; }
 
 private:
     enum Phase { CLEAR, WARNED, COUNTING, COOLING };
@@ -94,10 +100,48 @@ private:
     Seat seats_[net::kMaxPeers];
     uint32_t group_ = 0;
     V3 focus_;
-    bool have_ = false, edge_ = false;
+    bool have_ = false, edge_ = false, urgent_ = false;
     std::vector<Body> bodies(const Sim& sim, const NetSession& net, double now, const V3* me) const;
     void sendBack(Sim& sim, NetSession& net, const std::vector<Body>& b, size_t who, double now);
 };
+
+// A slide's handshake (main.cpp, server_main.cpp). The host names the next window and every machine builds it on a worker; each
+// guest says so once its land is built and on the GPU; when all have (and the host itself), the host names the moment, kSlideGo
+// ahead, and everyone swaps then. (It used to name the moment kLead ahead up front: a machine whose build took longer had to finish
+// it, and upload it all, in one frame at that moment: seconds, the host's too, its relaying stopped with it, so every guest froze.)
+// It waits kSlideWait at most, and not at all with someone the window holds kSlideUrgent from its edge (Referee::urgent): then it
+// goes as it used to, a hitch for whoever isn't ready.
+// On the wire (chatter, so kVersion stays: an older guest hears the first procshift, then the second's moment, and swaps then):
+//   procshift <seed> <ox> <oz> <t>   host: build this window; swap at shared time t (first a fallback, kSlideWait + kSlideGo off;
+//                                    then, once everyone's ready, the moment)
+//   procready <seed> <ox> <oz>       guest: built and uploaded, ready to swap
+class SlideVote {
+public:
+    void begin(uint64_t seed, int64_t ox, int64_t oz, double now);
+    void hear(int peer, const std::string& text);  // (a guest's procready for this window; anything else is ignored)
+    // Time to name the moment: every peer in `need` (bits) said ready and so is the host (`selfReady`), or it's waited kSlideWait,
+    // or `urgent`.
+    bool go(uint32_t need, bool selfReady, bool urgent, double now) const;
+    void end() { on_ = false; }
+    bool on() const { return on_; }
+    uint32_t ready() const { return ready_; }
+    uint64_t seed() const { return seed_; }
+    int64_t ox() const { return ox_; }
+    int64_t oz() const { return oz_; }
+    double since() const { return since_; }
+
+private:
+    bool on_ = false;
+    uint64_t seed_ = 0;
+    int64_t ox_ = 0, oz_ = 0;
+    double since_ = 0;
+    uint32_t ready_ = 0;
+};
+std::string shiftMessage(uint64_t seed, int64_t ox, int64_t oz, double due);
+std::string readyMessage(uint64_t seed, int64_t ox, int64_t oz);
+bool parseReady(const std::string& text, uint64_t& seed, int64_t& ox, int64_t& oz);
+// The peers a slide waits for: every player in the session bar the host (or the server) itself, player 0.
+uint32_t slideNeed(const NetSession& net);
 
 // Where someone comes back to: a clear spot of their own round the middle of the group, else round the station nearest it, else the
 // window's spawn; in the window, homeSpot's margin in from its edge.

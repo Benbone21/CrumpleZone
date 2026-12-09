@@ -3019,6 +3019,8 @@ int main(int argc, char** argv) {
     // meanwhile, and nothing of yours is driven), or waiting for the one you asked for to be handed over.
     mpdist::Referee referee;  // multiplayer on the procedural world: the host's watch on how far apart everyone is
     mpdist::Guest mpGuest;    // ...and a guest's end of it
+    mpdist::SlideVote slideVote;  // the host's slide waiting for every machine to have the next window built (mpdistance.h)
+    std::string slideReadySaid;   // a guest: the last "procready" said (once per window)
     uint32_t rideId = 0;    // the one you ride along in (its netId; 0: not riding)
     V3 rideAt;              // where it was last (if it goes, you're set down there)
     uint32_t enterAsk = 0;  // the one you asked for (its netId) to get into when it's yours
@@ -5387,6 +5389,11 @@ int main(int argc, char** argv) {
                     sim.teleportPlayer(f.com.x + 600, f.com.z, 0);
                 }
             }
+            if (opt.script == "proccruise" && sim.world.map == MAP_PROCEDURAL && frame > 30 && frame % 16 == 0) {  // across the land at 0.5 m a frame (CZ_CRUISE_Z: north instead): slides as driving brings them, no jumps
+                const Frame f = sim.cars[sim.player].frame();
+                const bool north = std::getenv("CZ_CRUISE_Z") != nullptr;
+                sim.teleportPlayer(f.com.x + (north ? 0 : 8), f.com.z - (north ? 8 : 0), 0);
+            }
             if (opt.script == "procslide" && sim.world.map == MAP_PROCEDURAL) {  // the window slides 64 m under a parked truck: nothing should change on screen
                 up = down = left = right = false;
                 if (frame % 300 == 100 && !procStream.busy() && !std::getenv("CZ_PROC_NOSLIDE")) procStream.want(sim.world.proc.seed, sim.world.proc.ox + 64, sim.world.proc.oz + 128);
@@ -5739,15 +5746,24 @@ int main(int argc, char** argv) {
                     if (net.role == NetSession::HOST) referee.hear(sim, net, m, net.sharedTime((double)SDL_GetPerformanceCounter() / freq));
                     else if (mpGuest.hear(sim, net, m)) continue;
                 }
+                if (m.text.rfind("procready ", 0) == 0) {  // a guest has the next window built (mpdistance.h SlideVote: the host counts them)
+                    if (net.role == NetSession::HOST) slideVote.hear(m.player, m.text);
+                    if (std::getenv("CZ_PROC_LOG")) std::printf("procworld: player %d: \"%s\"\n", m.player, m.text.c_str());
+                    continue;
+                }
                 if (m.player == 0 && m.text.rfind("procshift ", 0) == 0 && net.role == NetSession::CLIENT && sim.world.map == MAP_PROCEDURAL) {  // the host slides the window
                     unsigned long long seed = 0;
                     long long ox = 0, oz = 0;
                     double due = 0;
+                    // (Said twice a slide: build it, then the moment once everyone has. One for the window already in: stale.)
                     if (std::sscanf(m.text.c_str() + 10, "%llu %lld %lld %lf", &seed, &ox, &oz, &due) == 4 && seed == sim.world.proc.seed && std::isfinite(due) &&
-                        std::llabs(ox - sim.world.proc.ox) < 8192 && std::llabs(oz - sim.world.proc.oz) < 8192) {
+                        std::llabs(ox - sim.world.proc.ox) < 8192 && std::llabs(oz - sim.world.proc.oz) < 8192 &&
+                        !(ox == sim.world.proc.ox && oz == sim.world.proc.oz && !procStream.busy())) {
                         net.scheduleShift(due, V3((double)(sim.world.proc.ox - ox), 0, (double)(sim.world.proc.oz - oz)));
                         procStream.want(seed, ox, oz);
-                    }
+                        if (std::getenv("CZ_PROC_LOG"))
+                            std::printf("procworld: told to slide to %lld,%lld at %.2f (now %.2f)\n", ox, oz, due, net.sharedTime((double)SDL_GetPerformanceCounter() / freq));
+                    } else if (std::getenv("CZ_PROC_LOG")) std::printf("procworld: ignored \"%s\"\n", m.text.c_str());
                     continue;
                 }
                 if (m.text.rfind("job|", 0) == 0) {  // the host's job (again, for latecomers)
@@ -6256,8 +6272,8 @@ int main(int argc, char** argv) {
                 if (fc.on && !mp) focus = cam.droneEye;  // (the dev free cam: the land streams in round the camera)
                 const double sharedNow = mp ? net.sharedTime((double)SDL_GetPerformanceCounter() / freq) : -1;
                 if (net.role == NetSession::HOST) {
-                    // The host slides everyone's window: round the middle of the group (the box round every vehicle), told 3 s ahead
-                    // so each machine has it built, and swapped by all at that moment on the shared clock.
+                    // The host slides everyone's window: round the middle of the group (the box round every vehicle). Each machine
+                    // builds it, and once all have, the host names a moment on the shared clock and all swap then (SlideVote).
                     // (Players too far apart for one window: mpdistance.h keeps them in it, and says where it should go.)
                     referee.update(sim, net, sharedNow, &focus);
                     for (const std::string& e : referee.events) hud.toast(e);
@@ -6268,12 +6284,30 @@ int main(int argc, char** argv) {
                     if (!procStream.busy() && !net.shiftPending() && (edge || std::max(std::fabs(focus.x), std::fabs(focus.z)) >= proc::kSlide)) {
                         int64_t ox, oz;
                         proc::ProcWorld::snapOrigin((double)sim.world.proc.ox + focus.x, (double)sim.world.proc.oz + focus.z, ox, oz);
-                        const double due = sharedNow + mpdist::kLead;
-                        char msg[160];
-                        std::snprintf(msg, sizeof msg, "procshift %llu %lld %lld %.4f", (unsigned long long)sim.world.proc.seed, (long long)ox, (long long)oz, due);
-                        net.sendGame(msg);
+                        // (Everyone builds it now; the moment's named once all have: SlideVote. This one's the fallback.)
+                        const double due = sharedNow + mpdist::kSlideWait + mpdist::kSlideGo;
+                        net.sendGame(mpdist::shiftMessage(sim.world.proc.seed, ox, oz, due));
                         net.scheduleShift(due, V3((double)(sim.world.proc.ox - ox), 0, (double)(sim.world.proc.oz - oz)));
                         procStream.want(sim.world.proc.seed, ox, oz);
+                        slideVote.begin(sim.world.proc.seed, ox, oz, sharedNow);
+                    }
+                    if (!net.shiftPending()) slideVote.end();
+                    if (slideVote.go(mpdist::slideNeed(net), procStream.ready(slideVote.seed(), slideVote.ox(), slideVote.oz()), referee.urgent(), sharedNow)) {
+                        const double due = std::min(net.shiftDue(), sharedNow + mpdist::kSlideGo);
+                        net.sendGame(mpdist::shiftMessage(slideVote.seed(), slideVote.ox(), slideVote.oz(), due));
+                        net.scheduleShift(due, V3((double)(sim.world.proc.ox - slideVote.ox()), 0, (double)(sim.world.proc.oz - slideVote.oz())));
+                        if (std::getenv("CZ_PROC_LOG"))
+                            std::printf("procworld: slide to %lld,%lld named %.2f s after it was asked for (guests ready %x of %x)\n", (long long)slideVote.ox(),
+                                        (long long)slideVote.oz(), sharedNow - slideVote.since(), slideVote.ready(), mpdist::slideNeed(net));
+                        slideVote.end();
+                    }
+                } else if (net.role == NetSession::CLIENT && net.shiftPending() && procStream.busy() &&
+                           procStream.ready(sim.world.proc.seed, procStream.pendingX(), procStream.pendingZ())) {
+                    // A guest: the next window's built and uploaded: say so (once), and the host names the moment when everyone has.
+                    const std::string said = mpdist::readyMessage(sim.world.proc.seed, procStream.pendingX(), procStream.pendingZ());
+                    if (said != slideReadySaid) {
+                        net.sendGame(said), slideReadySaid = said;
+                        if (std::getenv("CZ_PROC_LOG")) std::printf("procworld: said \"%s\"\n", said.c_str());
                     }
                 }
                 V3 d;

@@ -28,6 +28,9 @@ public:
     // The target origin of the window being made (valid while busy()).
     int64_t pendingX() const { return ox_; }
     int64_t pendingZ() const { return oz_; }
+    // That window is built, on the GPU and staged: it goes in on the frame it's told to, at no more cost than the swap (multiplayer:
+    // a guest says so, and the host waits for everyone: mpdistance.h SlideVote).
+    bool ready(uint64_t seed, int64_t ox, int64_t oz) const { return st_ == UPLOAD && staged_ && seed == seed_ && ox == ox_ && oz == oz_; }
     // What the last ones cost (for the F3 screen and the bench): the worker's build, and the swap frame's work on the game thread.
     double lastBuildMs = 0, lastSwapMs = 0, worstSwapMs = 0;
     int swaps = 0;

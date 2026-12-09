@@ -262,6 +262,7 @@ int main(int argc, char** argv) {
     auto start = std::chrono::steady_clock::now();
     int lastPlayerCount = 0;
     std::future<std::unique_ptr<World>> nextWindow;  // (the procedural world's next window, on its way)
+    mpdist::SlideVote slideVote;                     // (...and the guests that have it built too: mpdistance.h)
 
     while (running) {
         // Convert current time to seconds since start
@@ -276,8 +277,8 @@ int main(int argc, char** argv) {
         // Handle network input and send states
         net.receive(sim, t);
         net.send(sim, t);
-        // The procedural world: its window follows the players (the middle of the box round them), told 3 s ahead and
-        // swapped by everyone at that moment on the shared clock. (Built on a worker; the server only keeps the land and the solids.)
+        // The procedural world: its window follows the players (the middle of the box round them); once every machine has it
+        // built, a moment on the shared clock is named and everyone swaps then (mpdistance.h SlideVote). (Built on a worker; the server only keeps the land and the solids.)
         if (sim.world.map == MAP_PROCEDURAL) {
             net.proc.on = true, net.proc.gen = proc::genStamp(), net.proc.seed = sim.world.proc.seed;
             net.proc.ox = sim.world.proc.ox, net.proc.oz = sim.world.proc.oz;
@@ -287,17 +288,19 @@ int main(int argc, char** argv) {
             referee.update(sim, net, t, nullptr);
             for (const std::string& e : referee.events) printf("%s\n", e.c_str());
             referee.events.clear();
+            for (const NetSession::GameMsg& m : net.gameIn) slideVote.hear(m.player, m.text);  // (guests with the next window built)
             if (!net.shiftPending()) {
+                slideVote.end();
                 V3 focus;
                 bool edge = false;
                 if (referee.focus(focus, edge) && (edge || std::max(std::fabs(focus.x), std::fabs(focus.z)) >= proc::kSlide)) {
                     int64_t ox, oz;
                     proc::ProcWorld::snapOrigin((double)sim.world.proc.ox + focus.x, (double)sim.world.proc.oz + focus.z, ox, oz);
-                    const double due = shared + mpdist::kLead;
-                    char msg[160];
-                    std::snprintf(msg, sizeof msg, "procshift %llu %lld %lld %.4f", (unsigned long long)sim.world.proc.seed, (long long)ox, (long long)oz, due);
-                    net.sendGame(msg);
+                    // (Everyone builds it now; the moment's named once all have: mpdistance.h SlideVote. This one's the fallback.)
+                    const double due = shared + mpdist::kSlideWait + mpdist::kSlideGo;
+                    net.sendGame(mpdist::shiftMessage(sim.world.proc.seed, ox, oz, due));
                     net.scheduleShift(due, V3((double)(sim.world.proc.ox - ox), 0, (double)(sim.world.proc.oz - oz)));
+                    slideVote.begin(sim.world.proc.seed, ox, oz, shared);
                     const uint64_t seed = sim.world.proc.seed;
                     const props::HullLibrary* hulls = props::activeRockScans();
                     nextWindow = std::async(std::launch::async, [=] {
@@ -308,6 +311,12 @@ int main(int argc, char** argv) {
                         return w;
                     });
                 }
+            } else if (slideVote.go(mpdist::slideNeed(net), nextWindow.valid() && nextWindow.wait_for(std::chrono::seconds(0)) == std::future_status::ready,
+                                    referee.urgent(), shared)) {
+                const double due = std::min(net.shiftDue(), shared + mpdist::kSlideGo);
+                net.sendGame(mpdist::shiftMessage(slideVote.seed(), slideVote.ox(), slideVote.oz(), due));
+                net.scheduleShift(due, V3((double)(sim.world.proc.ox - slideVote.ox()), 0, (double)(sim.world.proc.oz - slideVote.oz())));
+                slideVote.end();
             } else if (shared >= net.shiftDue() && nextWindow.valid()) {
                 std::unique_ptr<World> w = nextWindow.get();
                 const V3 d((double)(sim.world.proc.ox - w->proc.ox), 0, (double)(sim.world.proc.oz - w->proc.oz));

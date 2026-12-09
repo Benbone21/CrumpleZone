@@ -131,24 +131,28 @@ const Car* shownOf(const Sim& s, uint32_t id) {
     return nullptr;
 }
 
-// The window as main.cpp and server_main.cpp slide it, in numbers: told kLead ahead, rounded to a chunk, swapped on time. Returns the
-// farthest anyone was from the window's middle while `go` moved them.
-double slideRun(std::vector<Body> b, double seconds, const std::function<void(std::vector<Body>&, double)>& go) {
+// The window as main.cpp and server_main.cpp slide it, in numbers: rounded to a chunk, swapped `lag` s after it was asked for (the
+// machines' builds: SlideVote), or kSlideGo after anyone's kSlideUrgent from the edge if that's sooner. Returns the farthest anyone
+// was from the window's middle while `go` moved them.
+double slideRun(std::vector<Body> b, double seconds, const std::function<void(std::vector<Body>&, double)>& go, double lag = kLead) {
     double centre[2] = {0, 0}, next[2] = {0, 0}, due = -1, worst = 0;
     const double dt = 1.0 / 60;
     for (double t = 0; t < seconds; t += dt) {
         go(b, dt);
         if (due >= 0 && t >= due) centre[0] = next[0], centre[1] = next[1], due = -1;
         std::vector<Body> local = b;
+        double out = 0;
         for (Body& o : local) {
             o.p.x -= centre[0], o.p.z -= centre[1];
-            worst = std::max(worst, std::max(std::fabs(o.p.x), std::fabs(o.p.z)));
+            out = std::max(out, std::max(std::fabs(o.p.x), std::fabs(o.p.z)));
         }
+        worst = std::max(worst, out);
+        if (due >= 0 && out > kWindowHalf - kSlideUrgent) due = std::min(due, t + kSlideGo);
         V3 f;
         bool edge = false;
         if (due < 0 && focusOf(local, f, edge) && (edge || std::max(std::fabs(f.x), std::fabs(f.z)) >= kSlide)) {
             next[0] = std::floor((centre[0] + f.x) / kChunk + 0.5) * kChunk, next[1] = std::floor((centre[1] + f.z) / kChunk + 0.5) * kChunk;
-            due = t + kLead;
+            due = t + lag;
         }
     }
     return worst;
@@ -180,22 +184,60 @@ SCENARIO(netMpDistanceRules, "net/mp-distance-rules", "Who's too far and where t
     ctx.check("nobody: nowhere", !focusOf({}, f, edge));
     // At speed, with slides that take their kLead. A convoy strung out to the limit, then a guest leaving a parked host until kHard.
     const double land = kWindowHalf, margin = land - 200;
-    for (double v : {30.0, 68.0}) {
-        const double w = slideRun({body(0, -kLimit / 2, 0, v, 0), body(1, kLimit / 2, 0, v, 0)}, 120, [&](std::vector<Body>& b, double dt) {
-            for (Body& o : b) o.p.x += v * dt;
-        });
-        ctx.metric("convoy at the limit, " + std::to_string((int)v) + " m/s: farthest from the window's middle", w, "m", 0, margin + 1);
-    }
-    {
-        const double v = 130;
-        const double w = slideRun({body(0, 0, 0), body(1, 0, 0, v, 0)}, kHard / v, [&](std::vector<Body>& b, double dt) { b[1].p.x += v * dt; });
-        ctx.metric("a guest leaving a parked host at 130 m/s, until kHard: farthest from the window's middle", w, "m", 0, land);
+    // (lag: how long a slide takes to go in. kLead: about a build; kSlideWait + kSlideGo: a machine that never says it's ready.)
+    for (double lag : {kLead, kSlideWait + kSlideGo}) {
+        const std::string slow = lag > kLead ? ", nobody ready (urgent)" : "";
+        for (double v : {30.0, 68.0}) {
+            const double w = slideRun({body(0, -kLimit / 2, 0, v, 0), body(1, kLimit / 2, 0, v, 0)}, 120, [&](std::vector<Body>& b, double dt) {
+                for (Body& o : b) o.p.x += v * dt;
+            }, lag);
+            // (On time, homeSpot's margin kept; with nobody ready, still on the land: a slide never waits till someone's off it.)
+            ctx.metric("convoy at the limit, " + std::to_string((int)v) + " m/s" + slow + ": farthest from the window's middle", w, "m", 0, lag > kLead ? land - 100 : margin + 1);
+        }
+        {
+            const double v = 130;
+            const double w = slideRun({body(0, 0, 0), body(1, 0, 0, v, 0)}, kHard / v, [&](std::vector<Body>& b, double dt) { b[1].p.x += v * dt; }, lag);
+            ctx.metric("a guest leaving a parked host at 130 m/s, until kHard" + slow + ": farthest from the window's middle", w, "m", 0, land);
+        }
     }
     {
         const double v = 100;  // (leaving each other: the middle doesn't move)
         const double w = slideRun({body(0, 0, 0, -v, 0), body(1, 0, 0, v, 0)}, kHard / (2 * v), [&](std::vector<Body>& b, double dt) { b[0].p.x -= v * dt, b[1].p.x += v * dt; });
         ctx.metric("two leaving each other at 100 m/s each, until kHard", w, "m", 0, kHard / 2 + 10);
     }
+}
+
+SCENARIO(netSlideVote, "net/slide-vote", "A slide's handshake: the moment's named once the host and every guest have the window built, or after kSlideWait, or at once with someone near the edge; only a guest's word for this window counts; the words are the old ones an older guest reads") {
+    SlideVote v;
+    const uint32_t need = (1u << 1) | (1u << 2);
+    ctx.check("nothing asked: nothing to name", !v.go(0, true, false, 0));
+    v.begin(77, 640, -64, 100);
+    ctx.check("asked: not before anyone's ready", !v.go(need, false, false, 100.1));
+    ctx.check("nor with the host ready and the guests not", !v.go(need, true, false, 101));
+    v.hear(1, readyMessage(77, 640, 0));
+    v.hear(1, readyMessage(78, 640, -64));
+    v.hear(0, readyMessage(77, 640, -64));
+    v.hear(9, readyMessage(77, 640, -64));
+    v.hear(1, "procreadyish 77 640 -64");
+    ctx.check("another window's word, another world's, the host's own or nobody's: not counted", v.ready() == 0);
+    v.hear(1, readyMessage(77, 640, -64));
+    ctx.check("one guest of two: still waiting", v.ready() == (1u << 1) && !v.go(need, true, false, 102));
+    v.hear(2, readyMessage(77, 640, -64));
+    ctx.check("both guests, the host not yet: waiting", !v.go(need, false, false, 103));
+    ctx.check("all ready: the moment's named", v.go(need, true, false, 103));
+    ctx.check("a guest who left isn't waited for", v.go(1u << 2, true, false, 103));
+    ctx.check("someone near the edge: at once, ready or not", v.go(need | (1u << 3), false, true, 100.2));
+    ctx.check("past kSlideWait: it goes anyway", !v.go(need | (1u << 3), false, false, 100 + kSlideWait - 0.01) && v.go(need | (1u << 3), false, false, 100 + kSlideWait));
+    v.end();
+    ctx.check("done: nothing more to name", !v.on() && !v.go(0, true, true, 200));
+    v.begin(77, 0, 0, 300);
+    ctx.check("a new slide starts with nobody ready", v.ready() == 0);
+    uint64_t seed = 0;
+    int64_t ox = 0, oz = 0;
+    ctx.check("procready reads back", parseReady(readyMessage(18446744073709551615ull, -123456789012ll, 64), seed, ox, oz) && seed == 18446744073709551615ull &&
+                                         ox == -123456789012ll && oz == 64);
+    ctx.check("procshift is the old words (an older guest's sscanf)", shiftMessage(77, 640, -64, 12.5) == "procshift 77 640 -64 12.5000");
+    ctx.check("and nothing else is a procready", !parseReady("procshift 77 640 -64 12.5", seed, ox, oz) && !parseReady("procready 77 640", seed, ox, oz));
 }
 
 SCENARIO(netMpDistanceOff, "net/mp-distance-off", "Single player and the fixed maps: nothing is measured, said or moved, however far apart") {

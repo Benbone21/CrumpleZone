@@ -167,7 +167,7 @@ void Referee::sendBack(Sim& sim, NetSession& net, const std::vector<Body>& b, si
 }
 
 void Referee::update(Sim& sim, NetSession& net, double now, const V3* me) {
-    have_ = edge_ = false;
+    have_ = edge_ = urgent_ = false;
     if (sim.world.map != MAP_PROCEDURAL || net.role != NetSession::HOST) return;
     for (int peer = 1; peer < net::kMaxPeers; peer++)
         if (!net.players[peer].active) seats_[peer] = Seat();
@@ -239,6 +239,9 @@ void Referee::update(Sim& sim, NetSession& net, double now, const V3* me) {
         held.erase(held.begin() + far);
     }
     have_ = focusOf(held, focus_, edge_);
+    const double in = sim.world.halfSize() - kSlideUrgent;
+    // (The group's, not a straggler's: one the window's only holding till kHard is on its way back, not a reason to hurry everyone.)
+    for (const Body& o : held) urgent_ = urgent_ || (inSet(group_, o.peer) && (std::fabs(o.p.x) > in || std::fabs(o.p.z) > in));
     // (Not while a slide's on its way: the spot might not be in the window it brings. It holds at 0 for those seconds.)
     if (!net.shiftPending())
         for (size_t i = 0; i < b.size(); i++)
@@ -314,6 +317,52 @@ std::string Guest::banner() const {
     if (secs_ >= 0) std::snprintf(b, sizeof b, "TOO FAR FROM THE GROUP: TURN BACK   %.1f KM   BROUGHT BACK IN %d", dist_ / 1000, (int)std::ceil(secs_));
     else std::snprintf(b, sizeof b, "TOO FAR FROM THE GROUP: TURN BACK   %.1f KM (LIMIT %.1f KM)", dist_ / 1000, limit_ / 1000);
     return b;
+}
+
+// ---- A slide's handshake -------------------------------------------------------------------------
+
+void SlideVote::begin(uint64_t seed, int64_t ox, int64_t oz, double now) {
+    on_ = true, seed_ = seed, ox_ = ox, oz_ = oz, since_ = now, ready_ = 0;
+}
+
+void SlideVote::hear(int peer, const std::string& text) {
+    uint64_t seed = 0;
+    int64_t ox = 0, oz = 0;
+    if (!on_ || peer <= 0 || peer >= net::kMaxPeers || !parseReady(text, seed, ox, oz)) return;
+    if (seed == seed_ && ox == ox_ && oz == oz_) ready_ |= 1u << peer;
+}
+
+bool SlideVote::go(uint32_t need, bool selfReady, bool urgent, double now) const {
+    if (!on_) return false;
+    return (selfReady && (ready_ & need) == need) || urgent || now - since_ >= kSlideWait;
+}
+
+std::string shiftMessage(uint64_t seed, int64_t ox, int64_t oz, double due) {
+    char msg[160];
+    std::snprintf(msg, sizeof msg, "procshift %llu %lld %lld %.4f", (unsigned long long)seed, (long long)ox, (long long)oz, due);
+    return msg;
+}
+
+std::string readyMessage(uint64_t seed, int64_t ox, int64_t oz) {
+    char msg[128];
+    std::snprintf(msg, sizeof msg, "procready %llu %lld %lld", (unsigned long long)seed, (long long)ox, (long long)oz);
+    return msg;
+}
+
+bool parseReady(const std::string& text, uint64_t& seed, int64_t& ox, int64_t& oz) {
+    if (text.rfind("procready ", 0) != 0) return false;
+    unsigned long long s = 0;
+    long long x = 0, z = 0;
+    if (std::sscanf(text.c_str() + 10, "%llu %lld %lld", &s, &x, &z) != 3) return false;
+    seed = s, ox = x, oz = z;
+    return true;
+}
+
+uint32_t slideNeed(const NetSession& net) {
+    uint32_t need = 0;
+    for (int k = 1; k < net::kMaxPeers; k++)
+        if (net.players[k].active) need |= 1u << k;
+    return need;
 }
 
 }  // namespace mpdist

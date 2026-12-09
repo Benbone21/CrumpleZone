@@ -21,8 +21,12 @@
 #include "world.h"
 
 void ProcStream::reset() {
-    if (st_ == WORK && fut_.valid()) fut_.wait();  // (its worker holds nothing of ours; let it finish)
+    // A build in flight that's no longer wanted (a guest told of another window before this one went in; a new map): its worker
+    // holds nothing of ours, so it's left to finish on a thread of its own and freed there. (Waiting for it here held the frame for
+    // what was left of the build: seconds.) A std::async future's last owner waits for it, so that's the thread's.
+    if (fut_.valid()) std::thread([f = std::move(fut_)]() mutable { f.wait(); f = {}; releaseFreedMemory(); }).detach();
     fut_ = {};
+    if (next_) std::thread([w = std::move(next_)]() mutable { w.reset(); releaseFreedMemory(); }).detach();  // (built, not wanted: hundreds of MB)
     next_.reset();
     st_ = IDLE;
 }
