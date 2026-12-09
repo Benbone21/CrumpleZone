@@ -371,6 +371,8 @@ SCENARIO(onemapSame, "onemap/same-every-time", "The big map builds the same on o
 // (2026-11-18, plant biomes: trees, poles and rocks. A tree is planted as a species of its plant biome: the trees' hash takes in the
 // species and the biome areas, short species are shorter, each Pole is its species' stem; and the timber sections' boulders at the
 // feet of trees, set a crown's radius out, moved with the crowns: 62,937 rocks for 62,936 with code-made rocks.)
+// (2026-12-09, plants fitted to the biomes, forest::fitToBiomes: the prairie keeps one tree in five (trees and their poles), the
+// hot desert and the prairie are topped up with shrubs (bushes). Rocks, land and the rest unchanged.)
 namespace {
 struct Golden {
     const char* cat;
@@ -382,11 +384,11 @@ const Golden kBareGolden[] = {
     {"ground", 0x1909611ed75ea744ull},
     {"water", 0x47d33adb82c9070eull},
     {"rocks", 0x50cb7cebe421e00eull},
-    {"trees", 0x0f847b3f95e49461ull},
+    {"trees", 0xe580c0ed13e1999dull},
     {"logs", 0xe6e09f444f33c667ull},
-    {"bushes", 0x9eaaa945cf5bffdaull},
+    {"bushes", 0x32d066a09c872e29ull},
     {"boxes", 0x523683be84d84aa8ull},
-    {"poles", 0xa91d3e7ad58f5c4bull},
+    {"poles", 0xbc852f01442a9974ull},
     {"props", 0xfc3f438394b8e71aull},
     {"places", 0xc4663ffe163282d9ull},
     {"trails", 0x1abb6d010909b118ull}};
@@ -396,11 +398,11 @@ const Golden kScansGolden[] = {
     {"ground", 0x1909611ed75ea744ull},
     {"water", 0x47d33adb82c9070eull},
     {"rocks", 0x2246630dc56be8f4ull},
-    {"trees", 0x7a2f1cf1ab29772cull},
+    {"trees", 0x1aba4e5064cfca98ull},
     {"logs", 0x80c84e715c3cbb51ull},
-    {"bushes", 0x5bf9fa57b43c8df8ull},
+    {"bushes", 0x9cfc28974008274full},
     {"boxes", 0xe6747a6a31398e67ull},
-    {"poles", 0xa4edceeb34429cbeull},
+    {"poles", 0xe994b987fec30751ull},
     {"props", 0xa11ccbe7428b30b9ull},
     {"places", 0xc4663ffe163282d9ull},
     {"trails", 0x1abb6d010909b118ull}};
