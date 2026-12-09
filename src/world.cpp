@@ -1566,12 +1566,23 @@ void World::buildGrid() {
 }
 
 void World::polesNear(const V3& mn, const V3& mx, std::vector<int>& out) const {
+    // A pole in several cells is found once: marked this call (gen), not looked for in `out` (that was quadratic: a box over the
+    // whole window, a wrecked car's outline km across, held the frame tens of seconds). Same poles, same order as before.
+    struct Seen {
+        std::vector<uint32_t> mark;
+        uint32_t gen = 0;
+    };
+    CZ_THREAD_CACHE(Seen, seen);
+    if (seen.mark.size() < poles.size()) seen.mark.resize(poles.size(), 0);
+    if (++seen.gen == 0) std::fill(seen.mark.begin(), seen.mark.end(), 0), seen.gen = 1;
+    for (int pi : out)
+        if (pi >= 0 && pi < (int)poles.size()) seen.mark[pi] = seen.gen;
     for (int ix = cellOf(mn.x); ix <= cellOf(mx.x); ix++)
         for (int iz = cellOf(mn.z); iz <= cellOf(mx.z); iz++)
             for (int pi : poleGrid[ix * gridN + iz]) {
                 const Pole& p = poles[pi];
                 if (p.x + p.r < mn.x || p.x - p.r > mx.x || p.z + p.r < mn.z || p.z - p.r > mx.z) continue;
-                if (std::find(out.begin(), out.end(), pi) == out.end()) out.push_back(pi);
+                if (seen.mark[pi] != seen.gen) seen.mark[pi] = seen.gen, out.push_back(pi);
             }
 }
 

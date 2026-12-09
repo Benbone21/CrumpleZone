@@ -3636,6 +3636,23 @@ bool Sim::respawnPlayer() {
     return start;
 }
 
+bool Sim::blownApart(const Car& c) {
+    std::vector<char> off(c.nodes.size(), 0);  // (a panel torn off and lying where it came off isn't the car)
+    for (const Panel& p : c.panels)
+        if (p.state == 2)
+            for (int j : p.panelNodes)
+                if (j >= 0 && j < (int)off.size()) off[j] = 1;
+    V3 mn(1e300, 1e300, 1e300), mx(-1e300, -1e300, -1e300);
+    for (size_t i = 0; i < c.nodes.size(); i++) {
+        if (off[i]) continue;
+        const V3& p = c.nodes[i].p;
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) return true;
+        mn.x = std::min(mn.x, p.x), mn.y = std::min(mn.y, p.y), mn.z = std::min(mn.z, p.z);
+        mx.x = std::max(mx.x, p.x), mx.y = std::max(mx.y, p.y), mx.z = std::max(mx.z, p.z);
+    }
+    return mx.x - mn.x > kBlownApart || mx.y - mn.y > kBlownApart || mx.z - mn.z > kBlownApart;
+}
+
 V3 Sim::poleFreeShift(const Car& c, double* turn) const {
     if (turn) *turn = 0;
     // The car's outline seen from above, in its own level frame (dents and all, not a panel lying where it came off), and its
@@ -3659,6 +3676,9 @@ V3 Sim::poleFreeShift(const Car& c, double* turn) const {
         y0 = std::min(y0, n.p.y), y1 = std::max(y1, n.p.y);
     }
     if (a0 > a1) return V3();
+    // (No vehicle is this big: one blown apart (numerically: nodes km apart) has no way out to look for, and the search below over
+    // an outline km across took tens of seconds. teleportCar rebuilds one first: blownApart.)
+    if (a1 - a0 > kBlownApart || l1 - l0 > kBlownApart || y1 - y0 > kBlownApart) return V3();
     const double margin = 0.35;
     // A way out: a corridor as wide as the car (its real outline) and a little more, a car's length (3 m at least) straight
     // ahead or straight back, with no trunk, pole or solid too tall to roll over in it. Set down with neither, the car is
@@ -3763,6 +3783,12 @@ void Sim::teleportCar(int car, double x, double z, double yaw) {
     Car& c = cars[car];
     if (c.remote) return;  // (someone else's)
     dropRopes(car);
+    if (blownApart(c)) {  // (its nodes km apart: turned and set down as it is, it'd stay that way. Rebuilt there instead, as R would.)
+        const V3 sp = c.spawnPos;
+        const double sy = c.spawnYaw;
+        c.respawn(V3(x, world.clearY(x, z, false) + 0.05, z), yaw);
+        c.spawnPos = sp, c.spawnYaw = sy;
+    }
     c.placeUpright(world, x, z, yaw);
     double turn = 0;
     const V3 s = poleFreeShift(c, &turn);

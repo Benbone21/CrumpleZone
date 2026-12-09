@@ -1022,6 +1022,10 @@ public:
     // be turned up to 30 degrees (left positive, the game's yaw) to get one. R and T set a car down
     // where it was, and after a hard hit on a tree that's around the trunk, maybe with another behind.
     V3 poleFreeShift(const Car& c, double* turn = nullptr) const;
+    // A car blown apart: its nodes (bar torn-off panels) spread over more than kBlownApart, or not finite. Nothing drives like that;
+    // teleportCar rebuilds one where it's put, and poleFreeShift doesn't look for a way out for it.
+    static constexpr double kBlownApart = 40;  // m
+    static bool blownApart(const Car& c);
     bool towPlayerHome();   // carried back to homeSpot, damage and all (true: at the start)
     void teleportPlayer(double x, double z, double yaw);  // set down upright at x, z facing yaw (the dev menu), damage and all
     void teleportCar(int car, double x, double z, double yaw);  // ...any of my vehicles (the dev free cam sets carried ones down with it)

@@ -1,5 +1,6 @@
 // Frame hitches on the big map (branch wip/hitches): the streaming does a bounded piece of work at a time and
 // keeps what the shaders read right; the physics pool stops waiting on a worker the machine isn't running.
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -132,4 +133,77 @@ SCENARIO(pilotReplanBackground, "hitches/pilot-replan", "A replan made in the ba
     c.pilot.active = false;  // (stopped meanwhile: what was made is dropped)
     pilotTakeReplan(c, w);
     ctx.check("a replan that lands after the autopilot stopped is dropped", samePath(c.pilot.path, background) && !c.pilot.replanning);
+}
+
+#include "../src/procworld.h"
+
+// The guest's 50 s freeze (wip/host-hitches): a straggler's truck blown apart out past the procedural window's edge (nodes km apart)
+// was brought back to the group by mpdistance's teleportCar, and poleFreeShift searched for a way out round an outline km across:
+// polesNear over every pole in the window, each looked for again in what it had found (quadratic), thousands of times.
+SCENARIO(teleportBlownApart, "hitches/teleport-blown-apart", "Teleporting a car blown apart (nodes km apart) is quick and rebuilds it where it's put; polesNear over the whole window finds each pole once, in the order it always did") {
+    int64_t sx0, sz0;
+    double yaw0;
+    proc::ProcWorld::forSeed(12345).start(sx0, sz0, yaw0);
+    World::procSeed = 12345, World::procOriginSet = true, World::procOriginX = sx0, World::procOriginZ = sz0;
+    ctx.sim.world = World(MAP_PROCEDURAL);
+    World::procOriginSet = false;
+    const World& w = ctx.sim.world;
+    ctx.check("(a window with a forest in it)", w.poles.size() > 5000, std::to_string(w.poles.size()) + " poles");
+    // polesNear: the old way (each looked for in what's found) against the new, on a small box and the whole window.
+    auto naive = [&](const V3& mn, const V3& mx) {
+        std::vector<int> out;
+        const double half = w.halfSize(), cell = 16.0;
+        const int n = (int)(2 * half / cell);
+        auto cellOf = [&](double v) { return std::min(std::max((int)((v + half) / cell), 0), n - 1); };
+        for (int ix = cellOf(mn.x); ix <= cellOf(mx.x); ix++)
+            for (int iz = cellOf(mn.z); iz <= cellOf(mx.z); iz++) {
+                std::vector<int> here;  // (the cell's list: the poles whose box touches it, in index order)
+                for (int pi = 0; pi < (int)w.poles.size(); pi++) {
+                    const Pole& p = w.poles[pi];
+                    const double r = p.r + 2.0;
+                    if (cellOf(p.x - r) <= ix && ix <= cellOf(p.x + r) && cellOf(p.z - r) <= iz && iz <= cellOf(p.z + r)) here.push_back(pi);
+                }
+                for (int pi : here) {
+                    const Pole& p = w.poles[pi];
+                    if (p.x + p.r < mn.x || p.x - p.r > mx.x || p.z + p.r < mn.z || p.z - p.r > mx.z) continue;
+                    if (std::find(out.begin(), out.end(), pi) == out.end()) out.push_back(pi);
+                }
+            }
+        return out;
+    };
+    const V3 sp = w.spawn;
+    for (size_t k : {(size_t)0, w.poles.size() / 3, w.poles.size() / 2})
+        for (double r : {6.0, 60.0}) {
+            const V3 c(w.poles[k].x, 0, w.poles[k].z);  // (round a tree: a forest's worth of poles, each in a few cells)
+            std::vector<int> got;
+            w.polesNear(c - V3(r, 0, r), c + V3(r, 0, r), got);
+            ctx.check("polesNear " + std::to_string((int)r) + " m round pole " + std::to_string(k) + ": the same poles in the same order as before",
+                      !got.empty() && got == naive(c - V3(r, 0, r), c + V3(r, 0, r)), std::to_string(got.size()) + " poles");
+        }
+    {
+        std::vector<int> got = {7};  // (already in the list: not found again)
+        w.polesNear(V3(-1e4, 0, -1e4), V3(1e4, 0, 1e4), got);
+        std::vector<int> sorted = got;
+        std::sort(sorted.begin(), sorted.end());
+        ctx.check("polesNear over the whole window: every pole once (and one already in the list not again)",
+                  got.size() == w.poles.size() && std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end() && got[0] == 7);
+    }
+    // A truck blown apart: its nodes flung over km (as the straggler's was: an outline 20 km across, 15 km up).
+    Car& c = ctx.add(vehicleCatalog()[3], sp.x, sp.z, 0);
+    ctx.check("a truck as built isn't blown apart", !Sim::blownApart(c));
+    uint32_t rng = 1;
+    for (Node& n : c.nodes) {
+        rng = rng * 1664525u + 1013904223u;
+        const double a = (rng >> 8) / 16777216.0;
+        n.p += V3((a - 0.3) * 9000, a * 6000, (0.5 - a) * 7000);
+    }
+    ctx.check("flung about, it is", Sim::blownApart(c));
+    const auto t0 = std::chrono::steady_clock::now();
+    ctx.sim.teleportCar(ctx.sim.player, sp.x + 40, sp.z + 40, 0.5);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    ctx.metric("teleporting it", ms, "ms", 0, 250);
+    const V3 at = ctx.sim.cars[ctx.sim.player].frame().com;
+    ctx.check("rebuilt whole where it was put", !Sim::blownApart(ctx.sim.cars[ctx.sim.player]) && std::hypot(at.x - sp.x - 40, at.z - sp.z - 40) < 15);
+    ctx.run(2.0);
+    ctx.check("and it sits there in one piece", ctx.sim.cars[ctx.sim.player].finite() && !Sim::blownApart(ctx.sim.cars[ctx.sim.player]));
 }
