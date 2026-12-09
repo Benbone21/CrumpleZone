@@ -91,9 +91,10 @@ void build(const World& w, bool skipPines, bool skipSnags, Set& out);
 // A generated shrub (a kind from plantgen::kShrubKindBase up, or with plantgen::everywhere() a kind a species `replaces`) has more
 // to it, and two plainer copies for further off (kBushLodAt).
 void buildBushes(const World& w, Set& out);
-// Generated trees: full nearer than 11 m, then each far copy (classic trees: lodReach). The near copy (a couple of thousand triangles)
-// only to 30 m: in a dense wood the trees from 28 to 36 m in it cost 4.7 ms a frame.
-constexpr float kGenLodAt[3] = {11, 30, 100};
+// Generated trees: full nearer than 8 m, then each far copy (classic trees: lodReach). The near copy (a couple of thousand triangles)
+// only to 22 m: in a dense wood the trees from 28 to 36 m in it cost 4.7 ms a frame, and in a ponderosa stand the near copies from
+// 22 to 30 m and the far ones from 80 to 100 m another 2.3 ms (Backcountry -2112,1088 at drive height: vegetation 17.5 -> 15.2 ms GPU).
+constexpr float kGenLodAt[3] = {8, 22, 80};
 constexpr float kBushLodAt[2] = {8, 22};  // a generated shrub nearer than these (m, at detail 1): its full model, its near copy; further its far one
 // A plainer copy of a mesh: its corners within `cell` of each other (by material) drawn together into one,
 // the triangles left with no size dropped.

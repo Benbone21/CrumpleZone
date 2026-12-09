@@ -38,7 +38,7 @@ bigger cards and puffs. The budgets are in `tests/procplants.cpp`:
 
 | | full | near copy | far | farthest |
 |---|---|---|---|---|
-| tree, drawn | to 11 m | to 30 m | to 100 m | beyond (then pictures from 200 m) |
+| tree, drawn | to 8 m | to 22 m | to 80 m | beyond (then pictures from 200 m) |
 | tree, triangles | 6500 | 2800 | 480 | 150 |
 | shrub, drawn | to 8 m | to 22 m | beyond | |
 | shrub, triangles | 1100 | 450 | 150 | |
