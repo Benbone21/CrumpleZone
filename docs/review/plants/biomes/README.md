@@ -101,3 +101,38 @@ cards to cut: only shrubs within 8 m would show it.
 - With `--classic-plants` the classic models are drawn on the species' trees: a classic trunk thicker or thinner than its `Pole`.
 - The procedural world's far forest (the backdrop past the window) still draws classic heights.
 - Leaf-card shadows are whole cards (cutting them costs 6 to 8 ms a frame, above).
+
+## 2026-12-09: plants fitted to the biome areas, shorter reaches, frame time against main
+
+**Fitted to the biomes** (`forest::fitToBiomes`, palette keys `stand_trees` and `stand_shrubs`): after a hand-made map is built, a
+prairie keeps one tree in five of what its builder planted there (their Poles go too) and is topped up to 70 grasses and shrubs a
+hectare; ground marked hot desert is topped up to 60 shrubs and cacti a hectare. The procedural world and real maps plant from their
+own climate and cover data and are left alone; Moab's files and hashes are unchanged. Big map: prairie 25 -> 3.6 trees and 50 -> 76
+shrubs a hectare (773 ha); hot desert 4 -> 55 shrubs a hectare (24 ha); the Frontier's desert 0 -> 39; the desert wilds 6 -> 50.
+
+- `dry_prairie-fitted.jpg` (Backcountry -3904,1088, yaw 120; top 2 m, bottom 24 m): open grass with scattered trees, parkland
+  more than bare prairie, but no longer a wood.
+- `hot_desert-frontier-marked.jpg` (Frontier old map -450,0): the area the Frontier's builder marks hot desert is a green river
+  canyon here: the marking (its `desertness`) and the ground's paint disagree. Not changed (it is the builder's data); see below.
+- `frontier-openwood-main-vs-branch.jpg` (Frontier 320,-448, 2 m; left main, right this branch): main's solid fir cones against
+  the bayou's edge grown as riparian broadleaf: far more ground in view, which is the frame-time gap below.
+
+**Generated trees' reaches** now full to 8 m, near copy to 22 m, far tufts to 80 m (11, 30, 100 before).
+
+**Frame time against main** (`--bench 150,90`, 1600x900, 10:00, offscreen on the integrated AMD GPU, built main in
+`build/mainref`; the owner was playing, so runs vary by up to 20 % between passes: each pair was run back to back). ms a frame,
+then GPU ms for terrain / vegetation / shadows:
+
+| Spot (drive height) | main | branch | | main T/V/S | branch T/V/S |
+|---|---|---|---|---|---|
+| Timber Basin -1842,2460 | 31.8 | 32.6 | +2 % | 11.6 / 7.5 / 2.4 | 9.2 / 7.9 / 3.5 |
+| Montane -2112,1088 | 43.2 | 46.9 | +8 % (+19 % before the reaches) | 19.8 / 10.4 / 3.7 | 20.5 / 12.2 / 4.6 |
+| Elk Valley -54,-250 | 38.5 | 37.5 | -3 % | 19.6 / 6.2 / 2.7 | 17.8 / 7.1 / 2.9 |
+| Prairie -3904,1088 | 38.6 | 43.5 | +13 % | 21.8 / 5.2 / 2.2 | 28.7 / 4.4 / 1.4 |
+| Riverside wood -2061,1290 | 76.0 | 52.4 | -31 % | 16.0 / 33.9 / 10.8 | 12.4 / 15.5 / 10.3 |
+| Frontier open wood 320,-448 | 33.7 | 41.9 | +25 % | 16.9 / 6.0 / 1.7 | 22.1 / 8.4 / 1.9 |
+
+Where the branch is slower it is the ground: fewer and more open trees (a prairie's, a broadleaf crown on a trunk where main drew a
+solid cone to the ground) let more terrain be shaded (+5 to +7 ms of terrain at the Frontier and prairie spots). Plainer plants do
+not win that back (bush reaches 5/12 m and tree reaches 6/16/60 m were tried: under 1 ms); it needs a cheaper terrain shader or a
+depth pre-pass, which is outside this branch.
